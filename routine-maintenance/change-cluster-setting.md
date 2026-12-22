@@ -30,7 +30,7 @@ To revert a custom setting to its default value, either [RESET](https://www.cock
 
 
 
-### Default Values of Cluster Settings Change Can Change!
+### Default Values of Cluster Settings Can Change!
 
 Over the lifecycle of a CockroachDB cluster, the default values of cluster settings can (in fact - likely to) change.
 
@@ -38,18 +38,18 @@ Per the current CockroachDB practice, default values for cluster settings can on
 
 This is how a given cluster setting will be affected by an upgrade to a new CockroachDB version that *has a different default value* for that cluster setting:
 
-- If cluster setting's *default* value is in effect, after an upgrade the *new* default value for this cluster setting setting will take effect.
+- If cluster setting's *default* value is in effect, after an upgrade the *new* default value for this cluster setting will take effect.
 - If cluster setting's *custom* value is in effect, this custom setting will remain in effect across upgrades and will not be affected by the new default.
 
  
 
 ##### Illustration
 
-If you explicitly set it to the save value as the default, e.g.:
+If you explicitly set it to the same value as the default, e.g.:
 Version N:
 Setting foo has default value 5.
 You set it to 10, then "set it back" by running SET CLUSTER SETTING foo = 5;
-You upgrade to N+2, where the default is now 20. Your cluster will be using 5, since that is what you set it to. (edited) 
+You upgrade to N+2, where the default is now 20. Your cluster will be using 5, since that is what you set it to.
 
 
 
@@ -57,5 +57,5 @@ If you use RESET or = DEFAULT however, the story is different:
 Version N:
 Setting foo has default value 5.
 You set it to 10, then "set it back" by running RESET CLUSTER SETTING foo; or by running SET CLUSTER SETTING foo = DEFAULT;
-You upgrade to N+2, where the default is now 20. Your cluster will be using 20, since after you reset it, there is no persisted explicit value. (edited) 
+You upgrade to N+2, where the default is now 20. Your cluster will be using 20, since after you reset it, there is no persisted explicit value.
 

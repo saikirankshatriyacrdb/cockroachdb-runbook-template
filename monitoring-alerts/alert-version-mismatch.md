@@ -2,7 +2,7 @@
 
 ### Purpose of this Alert
 
-All CockroachDB cluster nodes are running exactly the same executable (with identical build label). This warning is a safety catch to guard against an operational error when some node(s) were not upgraded.
+All CockroachDB cluster nodes are expected to run exactly the same executable (with identical build label). This warning is a safety catch to guard against an operational error when some node(s) were not upgraded.
 
 ------
 

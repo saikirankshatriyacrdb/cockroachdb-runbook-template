@@ -1,10 +1,14 @@
 # Server Hardware Selection
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Applicability:** Self-hosted deployments on customer-owned hardware only. Not applicable to CockroachDB Cloud.
+
 ### Overview
 
-This article provides hardware practical provisioning guidance to self-hosted customers who operate CockroachDB on their own hardware ("bare metal") servers. The current guidance is by [compute (CPU and RAM)]() and storage. As an independent software vendor, Cockroach Labs can only supply guidance agnostic of hardware manufacturers.
+This article provides hardware practical provisioning guidance to self-hosted customers who operate CockroachDB on their own hardware ("bare metal") servers. The current guidance is by [compute (CPU and RAM)](#compute-cpu-and-ram-tier-selection-considerations) and storage. For storage provisioning, follow the [production checklist](https://docs.cockroachlabs.com/docs/stable/recommended-production-settings#storage) (500 IOPS and 30 MB/s per vCPU). As an independent software vendor, Cockroach Labs can only supply guidance agnostic of hardware manufacturers.
 
-CockroachDB on "bare metal" is commonly deployed on 1U / 2U industry standard servers (ISS). ISS refers to servers that built using off-the-shelf components and adhere to technical specifications universally adopted by the industry. All established hardware manufacturers have a line of ISS.
+CockroachDB on "bare metal" is commonly deployed on 1U / 2U industry standard servers (ISS). ISS refers to servers that are built using off-the-shelf components and adhere to technical specifications universally adopted by the industry. All established hardware manufacturers have a line of ISS.
 
 The overwhelming majority of CockroachDB production deployments are on rack ISS powered by x86-64 Intel® Xeon® Processors. ISS examples, in no particular order: Dell PowerEdgeR6x0/R7x0, HPE ProLiant DL380 GenXX, Cisco UCS C-Series, Lenovo ThinkSystem STX50.
 
@@ -14,13 +18,15 @@ The overwhelming majority of CockroachDB production deployments are on rack ISS 
 
 #### General
 
->  👉  CockroachDB software is not NUMA aware. The standing Cockroach Labs' guidance is to **align CockroachDB nodes to NUMA nodes** for best performance. Cockroach Labs deployment reference on hardware servers with multiple NUMA nodes relies on either virtualization (all major hypervisors validated – kvm, esxi, hyper-v) or containerization (typically via Kubernetes) to facilitate CockroachDB nodes to NUMA nodes.
+>  👉  CockroachDB software is not NUMA aware. The standing Cockroach Labs' guidance is to **align CockroachDB nodes to NUMA nodes** for best performance. Cockroach Labs deployment reference on hardware servers with multiple NUMA nodes relies on either virtualization (all major hypervisors validated – kvm, esxi, hyper-v) or containerization (typically via Kubernetes) to align CockroachDB nodes to NUMA nodes.
 
-> 👉 The recommended memory to core/vCPU ratio is 4 GB/vCPU. For example, the recommended RAM for a 16 core/vCPU server is 64GB.
+> 👉 The recommended memory to core/vCPU ratio is at least 4 GiB/vCPU. For example, the recommended RAM for a 16 core/vCPU server is 64 GiB. The [production checklist](https://docs.cockroachlabs.com/docs/stable/recommended-production-settings#memory) treats 2 GiB/vCPU as the minimum, suitable only for testing.
 
 #### **Server Size (processor cores)**
 
-CockroachDB is written in Go programing language. At present, CockroachDB should not be operated on more than 48 vCPUs/HT cores for a few reasons:
+The current [production checklist](https://docs.cockroachlabs.com/docs/stable/recommended-production-settings#sizing) recommends a minimum of 8 vCPUs per node (and no fewer than 4), states that Cockroach Labs does not extensively test clusters with more than 64 vCPUs per node, and recommends running each node on a single NUMA node.
+
+CockroachDB is written in the Go programming language. The field guidance in this article has been to not operate a CockroachDB node on more than 48 vCPUs/HT cores, for a few reasons:
 
 - CockroachDB nodes running on modern processors with 48 or more cores/vCPUs will inevitably straddle at least 2 NUMA nodes. Due to lack of NUMA support in the Go runtime, a CockroachDB node process spanning multiple NUMA zones in hardware may experience, by some estimates, a quadratic performance overhead when accessing RAM.
 - A general lack of optimizations in the Go runtime for scheduling concurrency towards 64 vCPUs/HT cores, incurring contention inside the Go scheduler at that level of parallelism.
@@ -43,7 +49,7 @@ For ROI estimates, it may be useful to assess per-server productivity increase b
 
 Operators can quickly assess productivity of their server hardware by reviewing published results of [SPEC® CPU 2017](https://www.spec.org/cpu2017/) - industry-standard benchmark suites that measures and scores general compute-intensive performance. All major hardware manufacturers submit [benchmark results of all their servers](https://www.spec.org/cpu2017/results/cpu2017.html) to the SPEC organization. SPEC provides [search](https://www.spec.org/cgi-bin/osgresults?conf=cpu2017) capabilities over the large volume of submitted results.
 
-The relevant measure to compare productivity of 2 servers is the **base rate** reported on SPEC CPU 20217 Integer Rate (also called “[SPECint](https://www.intel.com/content/dam/www/central-libraries/us/en/documents/2022-07/looking-beyond-specrate-2017-paper.pdf)” for short) Result sheet. The base rate measures overall system performance engaging all available processors. It’s a pure CPU throughput benchmark. Higher base rate result is better.
+The relevant measure to compare productivity of 2 servers is the **base rate** reported on SPEC CPU 2017 Integer Rate (also called “[SPECint](https://www.intel.com/content/dam/www/central-libraries/us/en/documents/2022-07/looking-beyond-specrate-2017-paper.pdf)” for short) Result sheet. The base rate measures overall system performance engaging all available processors. It’s a pure CPU throughput benchmark. Higher base rate result is better.
 
 For example,
 
@@ -55,7 +61,7 @@ For example,
 
 While it has been shown that performance of compute intensive databases generally tracks with SPECint results, the real world database performance depends on many factors and will not realize the full 2.7 times increase for at least 2 reasons - the SPECint is run on physical cores (with hyperthreading disabled) while CockroachDB is operated on HT cores, and the real-world CockroachDB workload, although compute heavy, includes network and disk IO. Therefore, for the first order of approximation deduct 30-40%. In the above example, an R640 to R660 upgrade which yields an estimated per-server productivity increase of about x2 times.
 
-> 👉 The material in this section is not an alternative to an actual CockroachDB cluster performance validation of a candidate bill of materials (BOM) configuration. Every major manufacturer of server hardware operates a network[ ](https://i.dell.com/sites/csdocuments/Shared-Content_data-Sheets_Documents/en/dell-solution-center-customer-brochure.pdf)[Customer Solution Centers](https://i.dell.com/sites/csdocuments/Shared-Content_data-Sheets_Documents/en/dell-solution-center-customer-brochure.pdf) to speed up customers’ decision making with hands-on validation of a candidate server BOM.
+> 👉 The material in this section is not an alternative to an actual CockroachDB cluster performance validation of a candidate bill of materials (BOM) configuration. Every major manufacturer of server hardware operates a network of [Customer Solution Centers](https://i.dell.com/sites/csdocuments/Shared-Content_data-Sheets_Documents/en/dell-solution-center-customer-brochure.pdf) to speed up customers’ decision making with hands-on validation of a candidate server BOM.
 
 
 

@@ -1,8 +1,12 @@
 # Client Connections: Pooling, Balancing, Failover and Failback
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Applicability:** The load balancer sections apply to self-hosted deployments; CockroachDB Cloud clusters are fronted by a load balancer that Cockroach Labs manages. Connection pooling and connection balancing guidance applies to both self-hosted and Cloud deployments. For current Cloud offerings, see [offerings](../offerings.md).
+
 ### Overview
 
-In a database application environment, the application connectivity may become *the weakest link* without a robust connection management. Cockroach Labs technical support has assisted customers in several cases of complete application/database service outages wherein the application lost all database connections to a heathy, operational CockroachDB cluster due to configuration errors or lax connection management.  
+In a database application environment, the application connectivity may become *the weakest link* without a robust connection management. Cockroach Labs technical support has assisted customers in several cases of complete application/database service outages wherein the application lost all database connections to a healthy, operational CockroachDB cluster due to configuration errors or lax connection management.  
 
 For continuous service availability, database connectivity requires redundancy and agile connection management, including connection governance, load balancing, failover and failback. This is commonly achieved with a combined use of load balancers and connection pooling.
 
@@ -34,7 +38,7 @@ The load balancers are typically configured with "round-robin" algorithm, which 
 
 #### Load Balancing in Self-Hosted - HAProxy Example
 
-This section includes a real world configuration example of the load balancer tier in front of a a CockroachDB cluster spanning 3 geographically dispersed data centers (DC1, DC2, DC3) with 3 CockroachDB nodes in each data center. That configuration is appropriate for the specific service continuity requirements and it's included merely as a practical example of *one possible* configuration. This example does not rise to a "recommended" or a "reference" level due to great variations in the realities of deployment platforms and service continuity requirements.
+This section includes a real world configuration example of the load balancer tier in front of a CockroachDB cluster spanning 3 geographically dispersed data centers (DC1, DC2, DC3) with 3 CockroachDB nodes in each data center. That configuration is appropriate for the specific service continuity requirements and it's included merely as a practical example of *one possible* configuration. This example does not rise to a "recommended" or a "reference" level due to great variations in the realities of deployment platforms and service continuity requirements.
 
 In the diagram the HAProxies are in blue:
 
@@ -49,6 +53,8 @@ Configuration highlights:
 - In an event an entire DC fails, or in an event the application in a DC is not available, the incoming application traffic is routed to the application(s) in the surviving DCs
 
 The HAProxy configurations:
+
+> 👉 The `nbproc` directive in this example applies to older HAProxy releases. It is not part of current HAProxy configuration manuals (e.g. 2.8); on current HAProxy versions, remove `nbproc` and use `nbthread` if multi-threading tuning is needed.
 
 ```tex
 ---------------------------------- DC1 ----------------------------------
@@ -185,7 +191,7 @@ Google Cloud load balancers are typically deployed in the following configuratio
 
 #### Load Balancing in Self-Hosted - AWS Network Load Balancer
 
-In a AWS cloud deployment, a regional [network load balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html) with [cross zone load balancing](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html#cross-zone-load-balancing) enabled (per Cockroach Labs deployment reference) is typically provisioned to route connections to CockroachDB nodes in that region. This load balancer functions at the 4th layer of the OSI model.
+In an AWS cloud deployment, a regional [network load balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html) with [cross zone load balancing](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/network-load-balancers.html#cross-zone-load-balancing) enabled (per Cockroach Labs deployment reference) is typically provisioned to route connections to CockroachDB nodes in that region. This load balancer functions at the 4th layer of the OSI model.
 
 CockroachDB operators in AWS cloud should be aware of the following caveats: 
 
@@ -209,14 +215,16 @@ Since Cockroach Labs only has operating experience with *cross zone load balanci
 
 CockroachDB v24.3+ has a feature that allows the cluster to maintain client IP information when NLB's *client IP preservation* is disabled. It leverages Proxy protocol v2, supported by NLB, that maintains the original client address information in a special header when transferring data through a proxy which rewrites the source IP address. To enable this feature in CockroachDB 24.3 or later:
 
-1. Start ***all*** cluster nodes with the  `--accept-proxy-protocol-headers` flag. This flag is not documented, but discoverable with online help `cockroach start --help`.
+1. Start ***all*** cluster nodes with the `--accept-proxy-protocol-headers` flag. This flag is not documented, but discoverable with online help `cockroach start --help`.
+
+   > **TODO (verify):** As of the v26.4 docs, this flag still does not appear on the `cockroach start` reference page. Confirm it with `cockroach start --help` on your target version before relying on it.
 2. Enable proxy protocol v2 headers in the NLB's settings. The order of these two steps is important. If proxy headers are configured in NLB before all CockroachDB nodes are configured with the header flag, new connections through the NLB will break.
 
 ###### CockroachDB Node/VM Failure Detection/Health Check
 
 Cockroach Labs recommends configuring load balancers with 2 seconds health check interval and taking a VM out of rotation upon 3 consecutive health check failures. These settings provide a predictable VM failure detection in less than 10 seconds.
 
-The NLB defaults for VM health checks (see table below) result in a VM failure detection taking up to 30 seconds, which is considered too lose. We understand 5 seconds is the lowest technically feasible value for HC interval and timeout.
+The NLB defaults for VM health checks (see table below) result in a VM failure detection taking up to 30 seconds, which is considered too loose. We understand 5 seconds is the lowest technically feasible value for HC interval and timeout.
 
 To enable the fastest possible VM failure detection (~15 seconds):
 
@@ -239,24 +247,25 @@ The following table summarizes the NLB target Health Check setting values:
 
 The best practices for CockroachDB cluster connection pooling are as follows:
 
-- The size of the connection pool should not exceed 4 (four) times the total vcpus in the cluster, presuming connections are evenly distributed across cluster nodes. Many workloads perform best when the maximum number of active connections is between 2 and 4 times the number of CPU cores in the cluster.
+- The number of *active* connections should not exceed 4 (four) times the total vCPUs in the cluster, presuming connections are evenly distributed across cluster nodes ([docs](https://docs.cockroachlabs.com/docs/stable/connection-pooling#size-connection-pools): active connections = number of cores * 4). Many workloads perform best when the maximum number of active connections is between 2 and 4 times the number of CPU cores in the cluster. For CockroachDB Basic and Standard, the docs do not use the cores formula; use a fixed-size pool (MIN = MAX) with a 30 minute maximum connection lifetime.
 - Configure the pool with the MIN connections = MAX connections = the connection pool size. Adjust when cluster topology changes.
 - Do not set tight *idle -anything* timeouts, e.g. for idle connections in the pool. This is best done in the application tier.
-- Set the *maximum connection life* to around 30 minutes (give and take), per considerations outlined in the [connection balancing](#connection-balancing) section.
+- Set the *maximum connection life* to around 30 minutes (give and take), per considerations outlined in the [connection balancing](#connection-balancing) section. Note that the current CockroachDB docs recommend a maximum lifetime between 5 and 30 minutes (starting at 5 minutes), with about 10% jitter, so that reconnects do not all happen at once.
+- As a server-side safety net, the `server.max_connections_per_gateway` cluster setting (default `-1`, unlimited) can cap the number of non-superuser SQL connections per node. Connections over the limit get error `53300` ("sorry, too many clients already").
 
 From a practical standpoint, connections pool products have either in-process (a library linked into application executable) or out-of-process (external process).
 
 ##### In-process Connection Pool
 
-In-process pooling is always preferred, whenever architecturally possible. It minimizes the performance overhead overhead and improves the overall reliability of the application environment. However it is only useful for *multiple threads* in the same process. In-process pooling is a preferred form factor for most traditional stateful application architectures (monolithic, multitier, client-server, etc.). In more modern application architectures, specifically based on stateless micro-services and lambdas, the use of in-process (library style) connection pools is simply not possible.
+In-process pooling is always preferred, whenever architecturally possible. It minimizes the performance overhead and improves the overall reliability of the application environment. However it is only useful for *multiple threads* in the same process. In-process pooling is a preferred form factor for most traditional stateful application architectures (monolithic, multitier, client-server, etc.). In more modern application architectures, specifically based on stateless micro-services and lambdas, the use of in-process (library style) connection pools is simply not possible.
 
 ##### In-process Connection Pool Example
 
-CockroachDB docs offer code samples for using popular [in-process connection pool products](https://www.cockroachlabs.com/docs/stable/connection-pooling.html#example). 
+CockroachDB docs offer code samples for using popular [in-process connection pool products](https://docs.cockroachlabs.com/docs/stable/connection-pooling#example). 
 
 ##### External Connection Pool
 
-An external connection pool allows pooling between *multiple processes*, allowing, among other benefits, an effective workload concurrency governance which is *critical* with CockroachDB that doesn't offer SQL workload management. The goal for deploying an external connection pool is to provide the app with a complete governance over the **total** number of connections to the CockroachDB cluster across many application side processes.
+An external connection pool allows pooling between *multiple processes*, allowing, among other benefits, an effective workload concurrency governance. This is *critical* with CockroachDB: [admission control](https://docs.cockroachlabs.com/docs/stable/admission-control) (enabled by default) queues CPU and storage IO work per node to protect it under overload, but it does not limit the number of client connections or enforce application-level concurrency limits. The goal for deploying an external connection pool is to provide the app with a complete governance over the **total** number of connections to the CockroachDB cluster across many application side processes.
 
 The connection management benefits with external pools naturally come at the cost of response time overhead due to an extra network roundtrip for every SQL call and extra operational cost to maintain an additional infrastructure component (monitoring connection pool process, orchestrating failover and failback, etc.)
 
@@ -267,7 +276,7 @@ The connection management benefits with external pools naturally come at the cos
 The sizing method for PgBouncer is as follows:
 
 - An instance of PgBouncer running on 1 core and 2GB RAM handles up to 5,000 incoming (application side) connections and up to 96 outgoing (CockroachDB database) connections
-- The total cluster connection sizing rule for PgBouncer is the same [general rule](#connection-pooling) - do not exceed 4 times the total vcpus in the cluster
+- The total cluster connection sizing rule for PgBouncer is the same [general rule](#connection-pooling) - do not exceed 4 times the total vCPUs in the cluster
 - PgBouncer pools should be deployed in a redundant configuration, e.g. at least 2. However, using many PgBouncer pools defeats the goal of an effective workload concurrency (i.e. connection) governance. Thus a typical number of PgBouncer pools per environment is between 2 and 4.
 
 Below is a real world `pgbouncer.ini` example: 
@@ -324,9 +333,9 @@ Here is an example scenario resulting in a connection imbalance:
 
 To handle this case efficiently and without disorderly connection termination, operators may utilize the following *mitigation techniques:*
 
-- Configure a connection max lifetime in the connection pool. This will force a periodic connection recycling, maintaining a reasonable connection balance. A `30 minutes` may be a good starting point when fine tuning for specific application requirements. A good practice range for the max connection lifetime is between 10 and 60 minutes. A lower value will allow a more vigorous connection balancing at the expense of a higher re-connect overhead. Less than 10 minutes may add a measurable re-connect overhead (particularly with TLS) with an adverse effects on the workload performance. Over 60 minutes may make connection rebalancing sluggish.
+- Configure a connection max lifetime in the connection pool. This will force a periodic connection recycling, maintaining a reasonable connection balance. A `30 minutes` may be a good starting point when fine tuning for specific application requirements. A good practice range for the max connection lifetime is between 10 and 60 minutes. A lower value will allow a more vigorous connection balancing at the expense of a higher re-connect overhead. Less than 10 minutes may add a measurable re-connect overhead (particularly with TLS) with an adverse effect on the workload performance. Over 60 minutes may make connection rebalancing sluggish.
 - This value selection should be coordinated with the [snapshot rebalancing rate](../routine-maintenance/change-rebalance-rate.md) setting (or rather measurements of the elapsed time to complete node data rebalancing for the given rate setting), so *connections* are rebalanced to new nodes reasonably promptly following a cluster expansion.
-- Instead of effective, yet simplistic `roundrobin` load balancing algorithm, configure a method that is aware of the current number of server connections, such as [HAProxy](http://cbonte.github.io/haproxy-dconv/1.7/configuration.html#4-balance)'s  `leastconn`, that routs the new connections to nodes with the lowest number of connections. This mitigation technique is not commonly deployed and the potential side effects/scenarios are less studied/understood. This approach is viewed as riskier and requires extra operator's due diligence during QA cycles.
+- Instead of effective, yet simplistic `roundrobin` load balancing algorithm, configure a method that is aware of the current number of server connections, such as [HAProxy](http://cbonte.github.io/haproxy-dconv/1.7/configuration.html#4-balance)'s  `leastconn`, that routes the new connections to nodes with the lowest number of connections. This mitigation technique is not commonly deployed and the potential side effects/scenarios are less studied/understood. This approach is viewed as riskier and requires extra operator's due diligence during QA cycles.
 
 
 

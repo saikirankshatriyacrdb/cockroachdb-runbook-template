@@ -1,16 +1,20 @@
-# Creation of an AWS IAM Key to operate on S3 resoures
+# Creation of an AWS IAM Key to operate on S3 resources
+
+> Reviewed for CockroachDB v26.4 (December 2026).
 
 This **one-time** procedure will establish credentials that CockroachDB uses for integrated S3 data operations. Once created, this **IAM Key** can be used across all your CockroachDB clusters and buckets managed by AWS S3. 
 
-## Requirments
+## Requirements
 
 - Existing AWS cloud account with admin privileges
 
 ## Considerations and Caveats
 
+- Static access keys are only one option. CockroachDB also supports implicit authentication (`AUTH=implicit`, e.g. using an EC2 instance profile) and IAM role assumption (`ASSUME_ROLE`), which avoid embedding long-lived keys in SQL statements. See [Cloud Storage Authentication](https://www.cockroachlabs.com/docs/stable/cloud-storage-authentication).
+
 - Access keys in AWS allow applications to interact with AWS services that are provisioned by the account owner. These keys must be kept secret within your organization, in accordance to your security policies.
 
-- In AWS, only 2 keys are typically allowed in your named account. If you already have 2 keys established, then it's save to re-use these with CockroachDB, and this runbook procedure can be skipped.
+- In AWS, only 2 keys are typically allowed in your named account. If you already have 2 keys established, then it's safe to re-use these with CockroachDB, and this runbook procedure can be skipped.
 
 ## Procedure
 

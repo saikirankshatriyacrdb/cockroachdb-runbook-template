@@ -12,7 +12,7 @@ This multi-point cluster health check covers the following:
 - **Replication state**. Ensure that data on the cluster is neither under-replicated nor unavailable.
 - **Underlying hardware health**. Ensure the health of underlying hardware resources.
 
-The procedure is largely the same across CockroachDB version. Any version-specific steps are called out explicitly. Each point of the cluster health check includes step-by-step guidance.
+The procedure is largely the same across CockroachDB versions. Any version-specific steps are called out explicitly. Each point of the cluster health check includes step-by-step guidance.
 
 
 
@@ -89,7 +89,7 @@ Execute the following command:
 cockroach node status --decommission [other options]
 ```
 
-The  `--decomission` flag reports the following (some columns redacted for clarity):
+The  `--decommission` flag reports the following (some columns redacted for clarity):
 
 ```shell
 % cockroach node status --decommission --insecure
@@ -223,7 +223,7 @@ RESET CLUSTER SETTING server.time_until_store_dead;
 >
 > ✅ Operators should weigh in the benefits of this optimization against an increased risk of an exposure to a double node fault. This is a risk mitigation decision.
 >
-> If a node maintenance takes under 10 minutes, the increased probability of another node fault during a node maintenance downtime may be negligible. However keeping a cluster in an under-replicated state for 30 - 60 minutes node downtime, particularly if a cluster is configured with the default replication factor RF=3, maybe objectionable. If another node fails during this time, it will result in a temporary quorum loss, until the quorum is restored. While even with RF=3, a double fault will not result in "data loss", it would mean a data service disruption.
+> If a node maintenance takes under 10 minutes, the increased probability of another node fault during a node maintenance downtime may be negligible. However keeping a cluster in an under-replicated state for 30 - 60 minutes node downtime, particularly if a cluster is configured with the default replication factor RF=3, may be objectionable. If another node fails during this time, it will result in a temporary quorum loss, until the quorum is restored. While even with RF=3, a double fault will not result in "data loss", it would mean a data service disruption.
 >
 > The increased risk of a double fault is generally not a concern with RF=5 and higher.
 >

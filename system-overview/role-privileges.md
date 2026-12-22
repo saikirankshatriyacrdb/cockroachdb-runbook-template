@@ -1,5 +1,9 @@
 # Role: Checking and Reporting Authorizations
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Applicability:** Self-hosted and CockroachDB Cloud.
+
 ### Overview
 
 CockroachDB follows the PostgreSQL authorization model, which is based on a unified ***role*** concept that represents individual database users as well as groups of users. A role is effectively a container of privileges. Roles can be members of other roles (effectively "groups"), inheriting parent role's privileges.
@@ -19,10 +23,10 @@ This article provides an operator with guidance (commands) for checking and repo
 
 CockroachDB operators should be aware of the following insights:
 
-- Following the PostgreSQL model, every database in CockroachDB cluster has a `public` schema with permissive default privileges and the default schema `search_path` pointing to it. Unless these privileges are explicitly removed, any database user (role) will be able to, for example, create/delete tables in any database.  The  [Role: Database Administrator](../system-overview/role-dba.md#tightening-permissive-built-in-authorizations-of-all-non-admin-public-roles) article includes instructions for tightening the default database access. Note that in v23.2 and later, a [cluster setting](https://www.cockroachlabs.com/docs/stable/cluster-settings) `sql.auth.public_schema_create_privilege.enabled`  can be set to `false`  to deny the the default `CREATE` privileges on the `public` schema. 
+- Following the PostgreSQL model, every database in CockroachDB cluster has a `public` schema with permissive default privileges and the default schema `search_path` pointing to it. Unless these privileges are explicitly removed, any database user (role) will be able to, for example, create/delete tables in any database.  The  [Role: Database Administrator](../system-overview/role-dba.md#tightening-permissive-built-in-authorizations-of-all-non-admin-public-roles) article includes instructions for tightening the default database access. Note that in v23.2 and later, a [cluster setting](https://www.cockroachlabs.com/docs/stable/cluster-settings) `sql.auth.public_schema_create_privilege.enabled`  can be set to `false` (default `true`) to deny the default `CREATE` privileges on the `public` schema when it is created. 
 - The `SHOW DEFAULT PRIVILEGES` command output depends entirely on the current database. Ensure the current database is set as expected with `SELECT current_database();`.
 - The command `SHOW GRANTS ON ROLE` shows all role "groups" and its members. While the [built-in admin role](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#role-admin) "group" is included for admin users, the *[built-in public role](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#public-role) "group" that "parents" all non-admin users in the cluster is not included*. Since all non-admin roles inherit the privileges granted by default to the `public` role, the actual user authorization may be obscured. For example, the ` SHOW GRANTS ... `  command for any non-admin role will not surface the in-effect privileges inherited from `public`. To those, use `SHOW GRANTS FOR public;` 
-- There is a [known issue](https://github.com/cockroachdb/cockroach/issues/121808), whereby a non-admin user creating a new database does not own the `public` schema intrinsic in all databases. This results in two limitations - a non-admin database owner can not `DROP` its own database, nor can run `REVOKE ALL ON SCHEMA ods.public FROM public;` to tighten up the permissive access to `public` schema in all databases. To work around these limitations, run either command as an `admin` (`root`) user.
+- In versions before v23.2.7 / v24.1.2, a [known issue](https://github.com/cockroachdb/cockroach/issues/121808) (since fixed) caused a non-admin user creating a new database to not own the `public` schema intrinsic in all databases. This results in two limitations - a non-admin database owner can not `DROP` its own database, nor can run `REVOKE ALL ON SCHEMA ods.public FROM public;` to tighten up the permissive access to `public` schema in all databases. On affected versions, work around these limitations by running either command as an `admin` (`root`) user.
 - A `public` schema in a database can not be dropped. This is a known limitation and a diversion from the PostgreSQL authorization model.
 
 
@@ -37,7 +41,7 @@ SELECT has_database_privilege(current_user, 'postgres', 'CONNECT');
 SELECT has_database_privilege('dba', 'postgres', 'CONNECT');
 ```
 
-To check if a privilege is granted to a role in a schema, use the `has_database_privilege()` [built-in function](https://www.cockroachlabs.com/docs/stable/functions-and-operators.html#compatibility-functions). For example, to check if the current user has `CREATE` privilege in the schema `public`, use:
+To check if a privilege is granted to a role in a schema, use the `has_schema_privilege()` [built-in function](https://www.cockroachlabs.com/docs/stable/functions-and-operators.html#compatibility-functions). For example, to check if the current user has `CREATE` privilege in the schema `public`, use:
 
 ```sql
 SELECT has_schema_privilege(current_user, 'public', 'CREATE');

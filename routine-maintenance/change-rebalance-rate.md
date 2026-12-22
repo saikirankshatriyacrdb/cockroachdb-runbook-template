@@ -1,5 +1,7 @@
 # Procedure:  Set Range Rebalance Rate
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
 ### About this Procedure
 
 The cluster setting `kv.snapshot_rebalance.max_rate` allows an operator to control the speed of the elastic data rebalancing, i.e. moving replicas between cluster nodes for:
@@ -12,7 +14,7 @@ The cluster setting `kv.snapshot_rebalance.max_rate` allows an operator to contr
 
 All actions above leverage the same raft snapshot transfer mechanism however the recovery action has a higher priority than rebalancing actions.
 
-This setting limits the snapshot transfer rate *on the sender*. If a node (store) is sending a snapshot faster than the this rate cap, the sender is throttled down to that rate.
+This setting limits the snapshot transfer rate *on the sender*. If a node (store) is sending a snapshot faster than this rate cap, the sender is throttled down to that rate.
 
 
 
@@ -29,6 +31,8 @@ This setting limits the snapshot transfer rate *on the sender*. If a node (store
 ![Snapshot zoom-in](./res/snapshot2.png)
 
 - A snapshot encapsulates one range, up to about 512 MB in size
+> **TODO (verify):** the snapshot concurrency and "limits the receiver's rate" bullets below conflict with the sender-side description above and with [node-remove.md](./node-remove.md); confirm against v26.4 docs.
+
 - A node can send 2 snapshots at a time
 - A node can receive 1 snapshot at a time
 - Max rate configuration setting limits the receiver's rate
@@ -38,7 +42,7 @@ This setting limits the snapshot transfer rate *on the sender*. If a node (store
 
 ### Considerations for Setting the Max Rates
 
-The default values for the max rates is 32 MB/s. It is conservative for most real-world workloads.
+The default value of `kv.snapshot_rebalance.max_rate` is `32 MiB` (per second). This single setting governs both rebalancing and up-replication (recovery) snapshots; the former `kv.snapshot_recovery.max_rate` setting is no longer present in current versions. It is conservative for most real-world workloads.
 
 > ✅  Operators are encouraged to weigh in all considerations and set the cluster's max rates once for *all* routine maintenance and emergency operations. Setting the rates to different values by an operating procedure is risky and therefore not recommended.
 
@@ -52,7 +56,7 @@ A faster rebalancing rate makes a cluster more elastic, enabling an operator to 
 
 A faster cluster rebalancing to reach a steady state is generally beneficial for operational stability.
 
-A faster data rebalancing minimizes the leaseholder movements during topology changes e.g. cluster expansion. This keeps the response time SLA (for example, if based on P90/P99) consistent because it reduces the probability (frequency) of internal retires due to "not a leaseholder" errors.
+A faster data rebalancing minimizes the leaseholder movements during topology changes e.g. cluster expansion. This keeps the response time SLA (for example, if based on P90/P99) consistent because it reduces the probability (frequency) of internal retries due to "not a leaseholder" errors.
 
 **Concerns with Higher Snapshot Rates**
 
@@ -62,7 +66,7 @@ A snapshot receiver has more storage level work to do, particularly new writes. 
 
 **Selecting the Snapshot Rates**
 
-CRL's customer experience shows that 128 MB/s is a good setting for most real world-workload without impacting the workload. Setting it to 256 MB/s is possible if a probable small workload impact is acceptable.
+Cockroach Labs' customer experience shows that 128 MB/s is a good setting for most real-world workloads without impacting the workload. Setting it to 256 MB/s is possible if a probable small workload impact is acceptable.
 
 Capping the network allocation for rebalancing / recovery snapshots does not compromise the network bandwidth necessary to support user workloads. CockroachLabs recommends 10Gb or better network. 256 MB/s is about 20% of the total available network bandwidth. That leaves at least 8Gb/s to support SQL workload related data transfers, which is sufficient. 
 
@@ -72,7 +76,7 @@ Capping the network allocation for rebalancing / recovery snapshots does not com
 
 ### Procedure Steps
 
-Increase the maximum rebalance and recovery rates to 256 MB/s by setting two configuration options to the *same value*:
+Increase the maximum rebalance and recovery rate to 256 MB/s:
 
 ```
  set cluster setting kv.snapshot_rebalance.max_rate = '256 MB';

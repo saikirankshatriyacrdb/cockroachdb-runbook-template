@@ -1,12 +1,18 @@
 # CockroachDB Cloud — Backup & Restore
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Plan applicability:** Managed backups run on the Basic, Standard and Advanced plans, with different settings and restore options per plan (see the table below). Self-managed backups are supported on all CockroachDB Cloud plans. New organizations use **Cockroach Continuum Cloud** (*Standard* and *Mission Critical* editions; the Continuum "Standard" edition is not the "CockroachDB Standard" plan).
+>
+> **TODO (verify):** Confirm managed backup settings for the Continuum *Mission Critical* edition; the Continuum [Managed Backups](https://docs.cockroachlabs.com/docs/continuum/managed-backups) page currently documents only Standard.
+
 
 ## Overview
 
 This runbook covers backup and restore operations for CockroachDB Cloud clusters. CockroachDB Cloud provides two complementary backup mechanisms:
 
-1. **Managed Backups** — Automated backups taken and stored by Cockroach Labs on behalf of the customer. Enabled by default on all tiers.
-2. **Self-Managed Backups** — Customer-initiated backups stored in the customer's own cloud storage (S3, GCS, Azure Blob). Supported on all tiers.
+1. **Managed Backups** — Automated backups taken and stored by Cockroach Labs on behalf of the customer. Enabled by default on all plans.
+2. **Self-Managed Backups** — Customer-initiated backups stored in the customer's own cloud storage (S3, GCS, Azure Blob) or in `userfile` storage. Supported on all plans.
 
 Both mechanisms use CockroachDB's native backup engine, which produces consistent, distributed backups without cluster downtime.
 
@@ -31,32 +37,58 @@ Both mechanisms use CockroachDB's native backup engine, which produces consisten
 
 ### Configuration
 
-Managed backup settings can be configured in **Cloud Console → Backup & Restore**:
+| Plan | Frequency | Retention | Configurable? | Self-service restore level |
+|---|---|---|---|---|
+| **Basic** | Every 24 hours | 30 days | No | Cluster only (same cluster or another Basic cluster in the org) |
+| **Standard** | 5, 10, 15, 30 min, **1 hour (default)**, 4 h, 24 h | 2, 7, **30 (default)**, 90, 365 days | Yes | Cluster only (same cluster or another Standard cluster in the org) |
+| **Advanced** | 5, 10, 15, 30 min, **1 hour (default)**, 4 h, 24 h | 2, 7, **30 (default)**, 90, 365 days | Yes | Cluster, database, or table (same cluster or another Advanced cluster in the org) |
 
-| Setting | Options | Recommendation |
-|---|---|---|
-| Frequency | Hourly, Daily | Daily full + Hourly incremental for most production workloads |
-| Retention | 2–365 days | 30 days minimum for production; align with RPO requirements |
-| Point-in-Time Recovery | Enabled/Disabled | Enable for production clusters | 
+On Standard and Advanced, configure managed backups in **Cloud Console → Data → Backup and Restore** (the **Backup Recovery** page) → **Settings** (the **Backup Settings** module), or with:
+
+- Cloud API: `GET` / `PATCH https://cockroachlabs.cloud/api/v1/clusters/{cluster_id}/backups-config` with `enabled`, `frequency_minutes` (`5`, `10`, `15`, `30`, `60`, `240`, `1440`) and `retention_days`
+- ccloud: `ccloud cluster backup config get <cluster>` / `ccloud cluster backup config update <cluster> --enabled true --frequency <minutes> --retention <days>`
+- Terraform: the `backup_config` block (`enabled`, `frequency_minutes`, `retention_days`) on the `cockroach_cluster` resource
+
+Notes:
+- **Retention can be set only once.** Further changes require a support ticket. A new retention applies only to new backups. In Terraform, setting `retention_days` uses up the one change.
+- Changing frequency or retention triggers an immediate full backup, which may increase CPU usage.
+- The full vs. incremental mix is chosen automatically and is **not** configurable. Each incremental depends on the last full backup; when a full backup expires, its incrementals are deleted too.
+- Managed backups do not offer an arbitrary point-in-time restore option. For point-in-time recovery, use self-managed backups `WITH revision_history` (below).
 
 <div style="margin-bottom: 20px;"></div>
 
->Cockroach Labs retains managed backups for the configured retention period. After cluster deletion, backups are retained for the configured retention time (max 30 days if agreement terminated).
+>Cockroach Labs retains managed backups for the configured retention period. After cluster deletion, backups are retained for the configured retention time. If the agreement is terminated, backups are retained for a maximum of 30 days (or less, if the configured retention is shorter).
 
 <div style="margin-bottom: 50px;"></div>
 
 ### Restoring from a Managed Backup
 
-**Via Cloud Console:**
-1. Navigate to your cluster → **Backup & Restore**
-2. Select the backup or point-in-time to restore from
-3. Choose restore target:
-   - **Restore into this cluster** (in-place restore — will overwrite current data)
-   - **Restore into a new cluster** (recommended for production; preserves current cluster)
-5. Click **Restore**
-6. Monitor restore progress in the **Jobs** view
+Requires the Cluster Admin or Cluster Operator role (or Organization Admin) on both the source and destination clusters.
 
-> In-place restores are destructive. Always prefer restoring to a new cluster for validation before decommissioning the original.
+**Via Cloud Console:**
+1. Navigate to your cluster → **Data** → **Backup and Restore** (the **Backup Recovery** page, with **Backups**, **Incomplete Backups** and **Restore Jobs** tabs)
+2. Find the backup and click **Restore**
+3. Advanced only: choose whether to restore the cluster, a database, or a table
+4. Under **Restore to cluster**, choose the target: the same cluster or another cluster of the same plan in the same organization. For a cluster-level restore, the target **must be completely wiped of data**; on Basic and Standard the cluster is unavailable during the restore and all current data is deleted.
+5. Click **Continue**, review, then click **Restore**
+6. Monitor progress on the **Restore Jobs** tab
+
+**Via Cloud API / ccloud:**
+```bash
+# Cluster-level restore of the most recent backup within the last 7 days (pass backup_id to choose one)
+curl -X POST \
+  "https://cockroachlabs.cloud/api/v1/clusters/${DESTINATION_CLUSTER_ID}/restores" \
+  -H "Authorization: Bearer ${CRDB_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"source_cluster_id": "'"${SOURCE_CLUSTER_ID}"'", "type": "CLUSTER"}'
+
+# ccloud equivalent (--type CLUSTER|DATABASE|TABLE; DATABASE/TABLE on Advanced only)
+ccloud cluster restore create <cluster> --backup-id <id> --source-cluster-id <id> --type CLUSTER
+```
+
+Other request fields: `backup_id` (specific backup), `objects` (required for `DATABASE` / `TABLE` restores on Advanced), and `restore_opts`.
+
+> In-place restores are destructive. Always prefer restoring to a separate cluster for validation before decommissioning the original. A backup of a multi-region database cannot be restored into a single-region database.
 
 **To restore a deleted cluster:**
 Contact Cockroach Labs Support. Managed backups from deleted clusters are available for the configured retention window.
@@ -80,20 +112,26 @@ Contact Cockroach Labs Support. Managed backups from deleted clusters are availa
 
 ### Authentication
 
-**Recommended: IAM Roles (implicit auth)**
-```sql
--- AWS: Instance profile / IAM role attached to cluster nodes
-BACKUP INTO 's3://my-bucket/crdb-backups?AUTH=implicit&region=us-east-1';
+In CockroachDB Cloud the cluster nodes are run by Cockroach Labs, so you cannot attach your own instance profile to them. Options:
 
--- GCP: Workload Identity
-BACKUP INTO 'gs://my-bucket/crdb-backups?AUTH=implicit';
+**Specified credentials** (documented for Cloud; credentials are passed as URI parameters):
+```sql
+-- AWS S3
+BACKUP INTO 's3://my-bucket/crdb-backups?AWS_ACCESS_KEY_ID={key id}&AWS_SECRET_ACCESS_KEY={secret}';
+
+-- GCS
+BACKUP INTO 'gs://my-bucket/crdb-backups?AUTH=specified&CREDENTIALS={base64-encoded key}';
 ```
 
-**Alternative: Explicit credentials**
+**External connection** (recommended so credentials are not repeated in every statement):
 ```sql
-BACKUP INTO 's3://my-bucket/crdb-backups'
-  WITH AWS_ACCESS_KEY_ID = '...', AWS_SECRET_ACCESS_KEY = '...';
+CREATE EXTERNAL CONNECTION backup_s3 AS 's3://my-bucket/crdb-backups?AWS_ACCESS_KEY_ID={key id}&AWS_SECRET_ACCESS_KEY={secret}';
+BACKUP INTO 'external://backup_s3';
 ```
+
+**Role assumption / implicit auth:** see [Cloud Storage Authentication](https://docs.cockroachlabs.com/docs/stable/cloud-storage-authentication). Using `AUTH=implicit` requires the `EXTERNALIOIMPLICITACCESS` privilege or the `admin` role.
+
+> **TODO (verify):** Confirm the supported implicit / assume-role setup for CockroachDB Cloud clusters in the Cloud Storage Authentication guide. The examples below keep `AUTH=implicit` from the original template; substitute your chosen auth method.
 
 ### Full Cluster Backup
 
@@ -158,9 +196,10 @@ SHOW BACKUPS IN 's3://my-bucket/crdb-backups?AUTH=implicit&region=us-east-1';
 -- Inspect a specific backup
 SHOW BACKUP LATEST IN 's3://my-bucket/crdb-backups?AUTH=implicit&region=us-east-1';
 
--- Validate backup integrity (non-destructive)
+-- Validate backup integrity (schema-only restore that reads and checksums all data, then discards it).
+-- verify_backup_table_data must be combined with schema_only.
 RESTORE FROM LATEST IN 's3://my-bucket/crdb-backups?AUTH=implicit&region=us-east-1'
-  WITH verify_backup_table_data;
+  WITH schema_only, verify_backup_table_data;
 ```
 <div style="margin-bottom: 50px;"></div>
 
@@ -206,18 +245,17 @@ RESTORE TABLE my_database.my_table
 SELECT job_id, job_type, status, created, finished,
        fraction_completed,
        description
-FROM crdb_internal.jobs
-WHERE job_type IN ('BACKUP', 'RESTORE', 'CREATE SCHEDULE FOR BACKUP')
+FROM [SHOW JOBS]
+WHERE job_type IN ('BACKUP', 'RESTORE')
 ORDER BY created DESC
 LIMIT 20;
 
--- Check scheduled backup health
-SELECT name, state, next_run, error
-FROM crdb_internal.schedules
-WHERE label LIKE '%backup%';
+-- Check scheduled backup health (state shows last-known errors)
+SELECT id, label, schedule_status, next_run, state, recurrence
+FROM [SHOW SCHEDULES FOR BACKUP];
 ```
 
-**Cloud Console:** Navigate to **Jobs** to see backup and restore job status with progress indicators.
+**Cloud Console:** the **Jobs** page shows backup and restore job status; managed backups and managed restores are on **Data** → **Backup and Restore**. Backup metrics are on the **Metrics** page (all plans) and can be exported to Prometheus or Datadog (Standard and Advanced).
 
 <div style="margin-bottom: 50px;"></div>
 
@@ -227,8 +265,9 @@ WHERE label LIKE '%backup%';
 |---|---|
 | 24 hours | Daily full backups, 30-day retention |
 | 4 hours | Daily full + 4-hour incrementals, 30-day retention |
-| 1 hour | Daily full + hourly incrementals + PITR enabled |
-| 15 minutes | PITR with hourly incrementals; GC TTL ≥ 1 hour |
+| 1 hour | Managed backups at 1-hour frequency (default on Standard/Advanced), or self-managed hourly incrementals `WITH revision_history` |
+| 15 minutes | Managed backups at 5–15 minute frequency (Standard/Advanced), or self-managed `revision_history` backups with GC TTL covering the interval |
+| Seconds (DR) | [Physical Cluster Replication](../emergency-procedures/disaster-recovery-pcr.md) (Advanced) |
 
 >Enable `revision_history` on all scheduled backups to support PITR within the backup window.
 
@@ -238,14 +277,14 @@ WHERE label LIKE '%backup%';
 
 ```sql
 -- Verify cluster/database came up cleanly
-SELECT node_id, is_live FROM crdb_internal.kv_node_status;
+SELECT node_id, is_live FROM information_schema.crdb_nodes;
 
 -- Spot check row counts on critical tables
 SELECT count(*) FROM my_database.orders AS OF SYSTEM TIME follower_read_timestamp();
 SELECT count(*) FROM my_database.users AS OF SYSTEM TIME follower_read_timestamp();
 
 -- Check for any pending schema change jobs post-restore
-SELECT job_type, status FROM crdb_internal.jobs
+SELECT job_id, job_type, status FROM [SHOW JOBS]
 WHERE status NOT IN ('succeeded', 'canceled')
 ORDER BY created DESC;
 
@@ -268,18 +307,21 @@ WHERE sequence_schema = 'public';
 | Symptom | Likely Cause | Action |
 |---|---|---|
 | Backup job failing with `protected timestamp` error | GC TTL too short for backup window | Increase `gc.ttlseconds` on affected tables or increase backup frequency |
-| Restore fails with version mismatch | Backup taken on newer version | RESTORE only supports N → N+1 version jumps; upgrade cluster first |
+| Restore fails with version mismatch | Backup taken on newer version | A backup can be restored only into the same or the next major version; upgrade (and finalize) the target cluster first |
 | Restore job paused/stuck | Transient cloud storage error | Resume with `RESUME JOB <job_id>`; check cloud storage permissions |
 | Missing tables after restore | Table-level backup taken without dependent types/sequences | Use database-level backup for completeness |
-| Schedule stopped running | Schedule paused due to consecutive failures | Check `error` in `crdb_internal.schedules`; fix root cause then `RESUME SCHEDULES` |
+| Schedule stopped running | Schedule paused due to consecutive failures | Check the `state` column in `SHOW SCHEDULES`; fix root cause then `RESUME SCHEDULE <id>` |
 
 
 
 ## Related Resources
 
-- [Backup & Restore in CockroachDB Cloud](https://www.cockroachlabs.com/docs/cockroachcloud/backup-and-restore-overview)
-- [Managed Backups](https://www.cockroachlabs.com/docs/cockroachcloud/managed-backups)
-- [BACKUP Statement Reference](https://www.cockroachlabs.com/docs/stable/backup)
-- [RESTORE Statement Reference](https://www.cockroachlabs.com/docs/stable/restore)
-- [Scheduled Backups](https://www.cockroachlabs.com/docs/stable/manage-a-backup-schedule)
-- [Point-in-Time Recovery](https://www.cockroachlabs.com/docs/stable/restore#point-in-time-restore)
+- [Backup and Restore in CockroachDB Cloud Overview](https://docs.cockroachlabs.com/docs/cockroachcloud/backup-and-restore-overview)
+- [Managed Backups — Basic](https://docs.cockroachlabs.com/docs/cockroachcloud/managed-backups-basic)
+- [Managed Backups — Standard](https://docs.cockroachlabs.com/docs/cockroachcloud/managed-backups)
+- [Managed Backups — Advanced](https://docs.cockroachlabs.com/docs/cockroachcloud/managed-backups-advanced)
+- [Take and Restore Self-Managed Backups on CockroachDB Cloud](https://docs.cockroachlabs.com/docs/cockroachcloud/take-and-restore-self-managed-backups)
+- [BACKUP Statement Reference](https://docs.cockroachlabs.com/docs/stable/backup)
+- [RESTORE Statement Reference](https://docs.cockroachlabs.com/docs/stable/restore)
+- [Scheduled Backups](https://docs.cockroachlabs.com/docs/stable/manage-a-backup-schedule)
+- [Point-in-Time Recovery](https://docs.cockroachlabs.com/docs/stable/restore#point-in-time-restore)

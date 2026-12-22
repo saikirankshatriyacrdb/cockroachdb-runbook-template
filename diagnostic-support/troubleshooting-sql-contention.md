@@ -1,14 +1,18 @@
 # Troubleshooting: Workload Contention
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
 
 
 ## 1. About Workload Contention
 
-This section includes the *background information, examples, troubleshooting technique and remediation ideas* related to *SQL workload* contention. A related topic of contention for the underlying shared computing resources is discussed in the article [Troubleshooting Hardware Resource Contention](troubleshooting-hardware-contention.md). It provides a CockroachDB practitioner with essential knowledge and remediation points for possible SQL workload contention conflicts, including:
+This section includes the *background information, examples, troubleshooting technique and remediation ideas* related to *SQL workload* contention. A related topic is contention for the underlying shared computing resources (hardware resource contention), which is not yet covered by a runbook in this template; see [Node CPU](../monitoring-alerts/alert-node-cpu.md) and [Node Storage Health (LSM)](../monitoring-alerts/alert-lsm-health.md) alerts. It provides a CockroachDB practitioner with essential knowledge and remediation points for possible SQL workload contention conflicts, including:
 
 1. **[Locking](#3-locking-conflicts)** conflicts
 2. **[Serializable isolation](#4-serializable-isolation-conflicts)** conflicts
 3. **[Uncertainty](#5-uncertainty-conflicts)** conflicts due to a possible clock skew
+
+> This article assumes the default `SERIALIZABLE` isolation level. CockroachDB also supports `READ COMMITTED` isolation (enabled with the cluster setting `sql.txn.read_committed_isolation.enabled`), under which transaction retry errors occur only rarely and client-side retry handling is not necessary. See [Read Committed Transactions](https://docs.cockroachlabs.com/docs/stable/read-committed).
 
 Databases are purpose-built to manage concurrent access to data. Contention is not intrinsically "bad". Some form of contention is unavoidable when it represents, for example, a reality of business requirements. 
 
@@ -22,9 +26,9 @@ As long as an application requires concurrent access to data, all contention wil
 
 ##### Contention Aggravating Factors
 
-One of the main factors making a negative impact of all types of contention on the workload more pronounced is a "loose" multi-statement transaction design, when an application is doing a measurable amount non-database work while in an open transaction. A "loose" transaction may be holding locks longer than absolutely necessary, thus increasing the wait times of other transactions that are blocked on one of these locks. Or increasing the time between executions of individual statements in a transaction, thus increasing the probability of isolation conflicts.
+One of the main factors making a negative impact of all types of contention on the workload more pronounced is a "loose" multi-statement transaction design, when an application is doing a measurable amount of non-database work while in an open transaction. A "loose" transaction may be holding locks longer than absolutely necessary, thus increasing the wait times of other transactions that are blocked on one of these locks. Or increasing the time between executions of individual statements in a transaction, thus increasing the probability of isolation conflicts.
 
-For a quick assessment of the transactions' design, compare the [Open SQL Transactions](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html#open-sql-transactions) and the [Active SQL Statements](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html#active-sql-statements) graphs in the the [SQL Dashboard](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html) side by side. If the number of active statements tracks the number of open transactions, it means each open transaction is executing a statement, and that would suggest a good transaction logic implementation. Conversely, if the number of active statements lags the number of open transactions, it would suggest that some open transactions are doing non-database work while keeping a transaction open, which should probably be investigated.
+For a quick assessment of the transactions' design, compare the [Open SQL Transactions](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html#open-sql-transactions) and the [Active SQL Statements](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html#active-sql-statements) graphs in the [SQL Dashboard](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html) side by side. If the number of active statements tracks the number of open transactions, it means each open transaction is executing a statement, and that would suggest a good transaction logic implementation. Conversely, if the number of active statements lags the number of open transactions, it would suggest that some open transactions are doing non-database work while keeping a transaction open, which should probably be investigated.
 
 
 
@@ -53,7 +57,7 @@ Troubleshooting of performance issues caused by workload contention follows this
 
 
 
-##### (A) Determine if the cluster issues are due predominantly the workload contention
+##### (A) Determine if the cluster issues are due predominantly to the workload contention
 
 Before focusing on contention troubleshooting, confirm that the current issues are not principally caused by other culprits from the [list of the most common problems](../most-common-problems/README.md) where contention is only one of (#4). There are 5 major possible causes, other than contention, to rule out first. Contention is practically always present in a cluster, yet contention may not necessarily be the first problem to focus on when resolving a cluster performance issue.
 
@@ -67,7 +71,7 @@ Assessing the overall level of contention in a cluster needs to account for all 
 
 > 👍 **Best Practice: Set the application name on every client connection**
 >
-> - Setting the [application name](https://www.cockroachlabs.com/docs/v22.1/map-sql-activity-to-app.html) on every application connection makes troubleshooting of contention much easier.
+> - Setting the [application name](https://docs.cockroachlabs.com/docs/stable/map-sql-activity-to-app) on every application connection makes troubleshooting of contention much easier.
 > - The application name connection tag is captured in the system tables and in DB Console, identifying the application components that issued conflicting transactions.
 
 After contention is confirmed to have a principal performance impact (A), the next step towards the resolution of contention issues is getting detailed actionable insights into the conflicting transactions. Specifically:
@@ -99,18 +103,19 @@ At the SQL layer, a logical row of a relation can be represented by one or more 
 
 To provide concise actionable guidance, in this section we imply *row-level locking* unless specifically noted otherwise.
 
-CockroachDB implements only one kind of lock - an *exclusive write lock* to manage concurrent access by a key. Since there is only one kind of lock, we will be referring to it as just "lock".
+CockroachDB implements *exclusive* locks (acquired by writes and `SELECT ... FOR UPDATE`) and *shared* locks (acquired by `SELECT ... FOR SHARE`; multiple transactions can hold a shared lock on the same row, and a shared lock blocks writes and exclusive locking reads). Shared locks are not enabled by default for `SERIALIZABLE` transactions (session setting `enable_shared_locking_for_serializable`). Unless noted otherwise, "lock" in this article means an exclusive lock.
 
 The implementation of write locks in CockroachDB is leveraging the system of "[write intents](https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html#write-intents)". Therefore, a "write lock" is synonymous to "write intent", or "intent" for short.
 
 ##### **CockroachDB locking implementation highlights:**
 
 - Writes acquire locks
-- `SELECTs ... FOR UPDATE` acquire locks, same as writes
+- `SELECTs ... FOR UPDATE` acquire exclusive locks, same as writes
+- `SELECTs ... FOR SHARE` acquire shared locks (`READ COMMITTED`, or `SERIALIZABLE` with `enable_shared_locking_for_serializable`)
 - Writes block current reads and writes from other transactions (except historical reads and reads from global tables) 
-- Reads do not acquire locks
+- Non-locking reads do not acquire locks
 - Reads do not block reads or writes from other transactions
-- All blocked statements are waiting indefinitely in a [wait queue](https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html#txnwaitqueue) until the blocking transaction releases the lock (aside from situations when a waiting transaction is forcefully disrupted externally, for example by a timeout of as a result of a closed connection)
+- All blocked statements are waiting indefinitely in a [wait queue](https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html#txnwaitqueue) until the blocking transaction releases the lock (aside from situations when a waiting transaction is forcefully disrupted externally, for example by a timeout or as a result of a closed connection)
 - Locks are released when the holding transaction is closed (committed or rolled back)
 
 
@@ -119,7 +124,7 @@ The implementation of write locks in CockroachDB is leveraging the system of "[w
 
 Write-write conflicts may lead to deadlocks when different transactions acquire locks in different orders and then wait for each other to release the locks.
 
-CockroachDB employs a distributed deadlock-detection algorithm that analyzes the [wait queue](https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html#txnwaitqueue), which tracks the transactions that are blocked and transactions they are blocked by. When a closed loop is detected, one transaction from a cycle of waiters is forced to rollback and must be [retried](../system-overview/tech-overview-trsansaction-retires.md).
+CockroachDB employs a distributed deadlock-detection algorithm that analyzes the [wait queue](https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html#txnwaitqueue), which tracks the transactions that are blocked and transactions they are blocked by. When a closed loop is detected, one transaction from a cycle of waiters is forced to rollback and must be [retried](../system-overview/transaction-retires.md).
 
 When transactions in a deadlock have the same [priority](https://www.cockroachlabs.com/docs/stable/transactions#transaction-priorities), which transaction is aborted can not be predicted. If the priorities are different, the transaction with a lower priority is aborted.
 
@@ -129,7 +134,7 @@ When transactions in a deadlock have the same [priority](https://www.cockroachla
 
 The common types of contention scenarios are illustrated with easy-to-follow SQL examples. They may provide CockroachDB cluster operators with an additional method of learning the insights of contention handling, with SQL "scratch pad" experiments.
 
-> Contention scenario illustrations in this section include both [implicit and explicit transactions](../system-overview/trsansaction-implicit-explicit.md). If a sequence of SQL statements starts with a `BEGIN`, it denotes an explicit transaction. Otherwise a transaction is implicit, single-statement.
+> Contention scenario illustrations in this section include both [implicit and explicit transactions](../system-overview/transaction-implicit-explicit.md). If a sequence of SQL statements starts with a `BEGIN`, it denotes an explicit transaction. Otherwise a transaction is implicit, single-statement.
 
 ##### Setup for All Contention Illustrations
 
@@ -204,7 +209,7 @@ The common types of contention scenarios are illustrated with easy-to-follow SQL
 >
 > - A second col family would have a separate locking scope from the primary in a point lookup if at least one column in the second family is NOT NULL. This is because if all cols in the secondary family are NULL, there will be no key pair, so the PK access is needed to distinguish between “*all columns are NULL*” and “*no row exists*” cases.
 > - In other words, if all columns in a second family are NULL-able, a secondary family key lock from a single row SQL by PK will escalate to an entire row.
-> - In the current implementation of multi-row scans, CockroachDB don’t constrain locking to a single column family, even if it were possible as an optimization.
+> - In the current implementation of multi-row scans, CockroachDB doesn't constrain locking to a single column family, even if it were possible as an optimization.
 
 
 
@@ -212,143 +217,100 @@ The common types of contention scenarios are illustrated with easy-to-follow SQL
 
 ##### Visual Assessment
 
-For *at-a-glance visual assessment*, observe the [Transactions Page in DB Console](https://www.cockroachlabs.com/docs/stable/ui-transactions-page.html). Select the time interval in the header that corresponds to the period of performance issues due to potential contention events. Sort the transactions by "Contention" [time] in descending order (largest contention on top). If *contention time* (the time a transaction spent waiting) is comparable or larger than the *transaction time* (the time a transaction was actively running), the locking conflicts have a significant negative impact on these transactions. Observe the execution *count* of transactions with high contention time. If it is significant, the locking conflicts have a significant negative overall impact on the workload.
+For *at-a-glance visual assessment*, open the [Transactions page](https://docs.cockroachlabs.com/docs/stable/ui-transactions-page) in DB Console (**SQL Activity** → **Transactions**). In the search criteria, select **Top 100** **By** **Contention Time** and the time interval that corresponds to the period of performance issues, click **Apply**, then sort the **Contention Time** column in descending order (largest contention on top). Note that only lock contention events are included in Contention Time. If *contention time* (the time a transaction spent waiting) is comparable or larger than the *transaction time* (the time a transaction was actively running), the locking conflicts have a significant negative impact on these transactions. Observe the execution *count* of transactions with high contention time. If it is significant, the locking conflicts have a significant negative overall impact on the workload.
 
-For a *visual assessment how lock conflicts have been impacting the workload over time*, observe the [SQL Statement Contention](https://www.cockroachlabs.com/docs/v21.2/ui-sql-dashboard.html#sql-statement-contention) graph. It will allow correlating workload performance issues with "concentration" of lock conflicts over time.
+For a *visual assessment how lock conflicts have been impacting the workload over time*, observe the [SQL Statement Contention](https://docs.cockroachlabs.com/docs/stable/ui-sql-dashboard#sql-statement-contention) graph on the SQL dashboard. It will allow correlating workload performance issues with "concentration" of lock conflicts over time.
+
+For *individual executions*, open the [Insights page](https://docs.cockroachlabs.com/docs/stable/ui-insights-page) (**Workload Insights** → **Transaction Executions** / **Statement Executions**) and look for **High Contention** insights (contention time above `sql.insights.latency_threshold`). The transaction execution details show the blocking transaction, and the contended database, table and index. On CockroachDB Cloud, the Insights page is in the Cloud Console under **Monitoring** → **Insights**.
 
 ##### Conflict Insights via System Tables
 
-A detailed instrumentation of contention conflicts is a new feature in v22.1 and is available **for locking conflicts only**. A history of contention events is captured in the `crdb_internal.transaction_contention_events`  system table that contains transaction fingerprint IDs for both blocking and waiting transactions, and the contention key. 
+A history of contention events is captured in the `crdb_internal.transaction_contention_events` table. It contains the blocking and waiting transaction IDs and fingerprint IDs, the waiting statement fingerprint ID, `contention_duration`, the contending key (`contending_key`, `contending_pretty_key`), the `database_name`, `schema_name`, `table_name` and `index_name`, and a `contention_type` of `LOCK_WAIT` (locking conflicts) or `SERIALIZATION_CONFLICT` (see [section 4.2](#42-identifying-serializable-isolation-conflicts)).
 
-For example, to identify lock conflicts details in the last 30 minutes, run the following:
+> Querying `crdb_internal.transaction_contention_events` triggers an expensive RPC fan-out to all nodes. Use it for investigations, not for continuous monitoring. The table and the `cluster_contended_*` views used below are supported for production use in v26.4; most other `crdb_internal` tables are not (see [crdb_internal](https://docs.cockroachlabs.com/docs/stable/crdb-internal)).
+
+For example, to summarize lock conflicts in the current database in the last 30 minutes, run the following:
 
 ```sql
 -- Set the current database to the database in which the potential contention events are being investigated, e.g. 
 use mydatabase;
 
--- In v22.1:
+SELECT
+    database_name
+  , schema_name
+  , table_name
+  , index_name
+  , contention_type
+  , count(*)                 AS cnt
+  , sum(contention_duration) AS total_duration
+FROM crdb_internal.transaction_contention_events
+WHERE database_name = current_database()
+  AND collection_ts >= now() - INTERVAL '30 MINUTES'
+  -- exclude internal events (e.g. on system tables)
+  AND encode(blocking_txn_fingerprint_id, 'hex') != '0000000000000000'
+GROUP BY database_name, schema_name, table_name, index_name, contention_type
+ORDER BY cnt DESC
+;
+```
+
+To see the individual events with the transaction fingerprints of the waiting and blocking transactions (use the fingerprint IDs to look up the transactions on the DB Console **SQL Activity** → **Transactions** page):
+
+```sql
 SELECT
     collection_ts
   , contention_duration
-  , sw.app_name as waiting_app_name
-  , sb.app_name as blocking_app_name
-  , waiting_txn_fingerprint_id
-  , blocking_txn_fingerprint_id
-  , t.name as table_name
-  , i.index_name
-  , key
-FROM (
-        SELECT
-            collection_ts,
-            contention_duration,
-            waiting_txn_fingerprint_id,
-            blocking_txn_fingerprint_id,
-            key_parts[2]::INT AS table_id,
-            key_parts[3]::INT AS index_id,
-            key
-        FROM (
-            SELECT
-                collection_ts,
-                contention_duration,
-                waiting_txn_fingerprint_id,
-                blocking_txn_fingerprint_id,
-                regexp_split_to_array(crdb_internal.pretty_key(contending_key, 0), '/') AS key_parts,
-                crdb_internal.pretty_key(contending_key, 0) as key
-            FROM
-                crdb_internal.transaction_contention_events
-            )
-        ) e
-    JOIN crdb_internal.table_indexes i
-         ON e.index_id = i.index_id AND e.table_id = i.descriptor_id
-    JOIN crdb_internal.tables t
-         ON e.table_id = t.table_id
-    LEFT JOIN crdb_internal.cluster_transaction_statistics sw
-         ON e.waiting_txn_fingerprint_id = sw.fingerprint_id
-    LEFT JOIN crdb_internal.cluster_transaction_statistics sb
-         ON e.blocking_txn_fingerprint_id = sb.fingerprint_id
-WHERE
-    t.database_name = current_database()
-AND collection_ts >= NOW() - INTERVAL '30 MINUTES'
+  , encode(waiting_txn_fingerprint_id, 'hex')  AS waiting_txn_fingerprint_id
+  , encode(blocking_txn_fingerprint_id, 'hex') AS blocking_txn_fingerprint_id
+  , table_name
+  , index_name
+  , contending_pretty_key
+FROM crdb_internal.transaction_contention_events
+WHERE database_name = current_database()
+  AND contention_type = 'LOCK_WAIT'
+  AND collection_ts >= now() - INTERVAL '30 MINUTES'
+ORDER BY contention_duration DESC
+LIMIT 50
 ;
 ```
 
-For more insights into lock conflicts in the current database, run the following:
+For a cumulative view of contention by table and index, run the following:
 
 ```sql
--- Set the current database to the database in which the potential contention events are being investigated, e.g. 
-use mydatabase;
-
--- Available in release v22.1 and later:
+SELECT * FROM crdb_internal.cluster_contended_tables  WHERE database_name = current_database();
 SELECT * FROM crdb_internal.cluster_contended_indexes WHERE database_name = current_database();
-
--- An equivalent query in v21.2:
-SELECT 
-    t.database_name
-  , t.schema_name
-  , t.name
-  , i.index_name
-  , c.num_contention_events
-FROM     crdb_internal.cluster_contention_events c
-    JOIN crdb_internal.table_indexes i
-         ON c.index_id = i.index_id AND c.table_id = i.descriptor_id
-    JOIN crdb_internal.tables t
-         ON c.table_id = t.table_id
-WHERE
-    t.database_name = current_database()
-GROUP BY
-    t.database_name
-  , t.schema_name
-  , t.name
-  , i.index_name
-  , c.num_contention_events
-ORDER BY
-    c.num_contention_events DESC
-;
 ```
 
-The above query shows the *cumulative number of lock conflicts* `num_contention_events` by table and index, that occurred since the cluster started. This view does not contain timeline information. The information in this table is most useful if the query is executed periodically to track changes in the `num_contention_events` by table and index.
+These views show the *cumulative number of contention events* `num_contention_events` currently stored, by table and index. They do not accept a time range, and high values do not always indicate a high contention *rate*. The information is most useful if the query is executed periodically to track changes in `num_contention_events`.
 
-To identify the keys of a lock conflicts, run the following:
+To identify the "hot" keys of lock conflicts, run the following:
 
 ```sql
--- Set the current database to the database in which the potential contention events are being investigated, e.g. 
-use mydatabase;
-
--- Available in release v21.2, v22.1 and later:
-SELECT 
-    t.database_name
-  , t.schema_name
-  , t.name as table_name
-  , i.index_name
-  , crdb_internal.pretty_key(c.key, 0) as key
-  , sum(count) as key_contention_events
-FROM     crdb_internal.cluster_contention_events c
-    JOIN crdb_internal.table_indexes i
-         ON c.index_id = i.index_id AND c.table_id = i.descriptor_id
-    JOIN crdb_internal.tables t
-         ON c.table_id = t.table_id
-WHERE
-    t.database_name = current_database()
-GROUP BY
-    t.database_name
-  , t.schema_name
-  , t.name
-  , i.index_name
-  , c.key
+SELECT
+    table_name
+  , index_name
+  , contending_pretty_key AS key
+  , count(*)              AS key_contention_events
+FROM crdb_internal.transaction_contention_events
+WHERE database_name = current_database()
+  AND contention_type = 'LOCK_WAIT'
+GROUP BY table_name, index_name, contending_pretty_key
+ORDER BY key_contention_events DESC
 ;
 ```
 
 The output example:
 
 ```
-  database_name | schema_name |    table_name    |      index_name       |    key     | key_contention_events
-----------------+-------------+------------------+-----------------------+------------+------------------------
-  postgres      | public      | t_with_conflicts | t_with_conflicts_pkey | /104/1/1/0 |                    10
-  postgres      | public      | t_with_conflicts | t_with_conflicts_pkey | /104/1/2/0 |                    14
-  postgres      | public      | t_with_conflicts | t_with_conflicts_pkey | /104/1/3/0 |                    11
+     table_name    |      index_name       |    key     | key_contention_events
+-------------------+-----------------------+------------+------------------------
+  t_with_conflicts | t_with_conflicts_pkey | /104/1/2/0 |                    14
+  t_with_conflicts | t_with_conflicts_pkey | /104/1/3/0 |                    11
+  t_with_conflicts | t_with_conflicts_pkey | /104/1/1/0 |                    10
 ```
 
-The values in the `key` column are formatted as `/<table id>/<index id>/<key value...>`. `key_contention_events` is a cumulative number of lock conflicts. This information would show the "hot" keys in the cluster.
+The values in the `key` column are formatted as `/<table id>/<index id>/<key value...>`. `key_contention_events` is the number of lock conflicts on the key among the stored events. This information would show the "hot" keys in the cluster.
+
+To see transactions that are waiting on a lock *right now*, query `crdb_internal.cluster_locks` for rows where `granted = false` (this also fans out to all nodes).
 
 
 
@@ -360,11 +322,11 @@ Remediation is required when locking conflicts are too numerous, resulting in a 
 
 
 
-> ✅  **If using [historical](https://www.cockroachlabs.com/docs/v21.2/as-of-system-time.html) queries fits the application design**
+> ✅  **If using [historical](https://docs.cockroachlabs.com/docs/stable/as-of-system-time) queries fits the application design**
 >
 > - Only if an application can use data that is 5 seconds old or older
 > - Primarily benefits read-only transactions
-> - Historical queries operate below [closed timestamps](https://www.cockroachlabs.com/docs/v21.2/architecture/transaction-layer#closed-timestamps) and therefore have perfect concurrency characteristics - they never wait on anything and never block anything
+> - Historical queries operate below [closed timestamps](https://docs.cockroachlabs.com/docs/stable/architecture/transaction-layer#closed-timestamps) and therefore have perfect concurrency characteristics - they never wait on anything and never block anything
 > - Best possible performance - served by the nearest replica
 
 
@@ -372,8 +334,10 @@ Remediation is required when locking conflicts are too numerous, resulting in a 
 > ✅ **If &quot;fail fast&quot; fits the application design**
 >
 > - &quot;Fail fast&quot; could be a reasonable protective measure in the application to handle "hot update key" situations, for example when an application needs to be able to handle an arbitrary large surge of updates on the same key.
-> - The most direct method of "failing fast" is using pessimistic locking with [SELECT FOR UPDATE … NOWAIT](https://www.cockroachlabs.com/docs/stable/select-for-update#wait-policies). It can reduce or prevent failures late in a transaction's life (e.g. at the commit time), by returning an error early in a contention situation if a row cannot be locked immediately.
+> - The most direct method of "failing fast" is using pessimistic locking with [SELECT FOR UPDATE … NOWAIT](https://docs.cockroachlabs.com/docs/stable/select-for-update#wait-policies) (or `SKIP LOCKED` to skip rows that cannot be locked immediately, e.g. for queue-like workloads; `SKIP LOCKED` cannot be used on tables with multiple column families). It can reduce or prevent failures late in a transaction's life (e.g. at the commit time), by returning an error early in a contention situation if a row cannot be locked immediately.
 > - A more "buffered fail fast&quot; approach would be to control the maximum length of a lock wait-queue that requests are willing to enter and wait in, with the cluster setting  [_kv.lock\_table.maximum\_lock\_wait\_queue\_length_](https://github.com/cockroachdb/cockroach/pull/66146). It can provide some level of quality-of-service with a response time predictability in a severe per-key contention. If set to a non-zero value and an existing lock wait-queue is already equal to or exceeding this length, requests will be rejected eagerly instead of entering the queue and waiting.
+>
+> **TODO (verify):** `kv.lock_table.maximum_lock_wait_queue_length` is not listed in the v26.4 [cluster settings](https://docs.cockroachlabs.com/docs/stable/cluster-settings) reference. Verify it still exists (`SHOW CLUSTER SETTING kv.lock_table.maximum_lock_wait_queue_length;`) before relying on it.
 
 
 
@@ -401,7 +365,7 @@ Remediation is required when locking conflicts are too numerous, resulting in a 
 
 Isolation is a property implemented by a database that defines how the changes made by one transaction become visible to other transactions executing concurrently.
 
-CockroachDB only supports `SERIALIZABLE` isolation.
+By default, CockroachDB executes all transactions at `SERIALIZABLE` isolation. CockroachDB also offers `READ COMMITTED` isolation, which permits some concurrency anomalies in exchange for minimizing transaction aborts; this section applies to `SERIALIZABLE` transactions.
 
 The SQL specification defines `SERIALIZABLE` as the highest, i.e. the strongest isolation level that guarantees that the effect of SQL transactions that overlap in time is the same as had they not overlapped in time.
 
@@ -481,15 +445,33 @@ Legacy DBMS-s commonly use a lock-based concurrency implementation, whereby enfo
 
 ##### Visual Assessment
 
-To assess *how serializable isolation conflicts have been impacting the workload over time*, observe the [Transactions Restarts](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html#transaction-restarts) graph. The isolation conflict errors `40001` that result in a client side retries and the uncertainty interval conflicts that result in an automatic server side retries (see below) are combined into one graph. Hover a pointer over the graph area. The isolation conflict errors are `40001`  and are reported as all lines *other than* "Read Within Uncertainty Interval". Aggregate all `40001` client retry errors to assess the impact of the transaction isolation conflicts on the workload performance over time.
+To assess *how serializable isolation conflicts have been impacting the workload over time*, observe the [Transaction Restarts](https://docs.cockroachlabs.com/docs/stable/ui-sql-dashboard#transaction-restarts) graph on the SQL dashboard, which breaks restarts down by the error that caused them. The isolation conflict errors `40001` that result in a client side retries and the uncertainty interval conflicts that result in an automatic server side retries (see below) are combined into one graph. Hover a pointer over the graph area. The isolation conflict errors are `40001`  and are reported as all lines *other than* "Read Within Uncertainty Interval". Aggregate all `40001` client retry errors to assess the impact of the transaction isolation conflicts on the workload performance over time.
 
-No detailed insights into transaction isolation conflicts are available in system tables via SQL interface.
+> **TODO (verify):** The series names of the Transaction Restarts graph (e.g. "Read Within Uncertainty Interval") are not listed in the v26.4 docs; confirm against the graph legend in your DB Console.
+
+On the [Insights page](https://docs.cockroachlabs.com/docs/stable/ui-insights-page), **Failed Execution** and **High Retry Count** (retries above `sql.insights.high_retry_count.threshold`) insights identify affected transactions. For a failed transaction with error `40001` and message `RETRY_SERIALIZABLE - failed preemptive refresh` due to conflicting locks, the details show the **Conflicting Transaction** and **Conflicting Location** (database, table, index), provided `sql.contention.record_serialization_conflicts.enabled` is `true` (the default).
 
 To be able to troubleshoot `40001` errors expediently, application developers are encouraged to log detailed information about contending transactions and the contention key(s) upon receiving error `40001`.
 
 ##### Conflict Insights via System Tables
 
-*Serializable isolation conflicts are currently not captured and therefore not reported via system tables in any `crdb_internal` (only locking conflicts are currently captured and reported via system tables). This is known limitation and CRL is working on resolving this observability gap.*
+With `sql.contention.record_serialization_conflicts.enabled = true` (the default), `40001` errors with conflicting transaction metadata are recorded in `crdb_internal.transaction_contention_events` with `contention_type = 'SERIALIZATION_CONFLICT'`:
+
+```sql
+SELECT
+    collection_ts
+  , encode(waiting_txn_fingerprint_id, 'hex')  AS waiting_txn_fingerprint_id
+  , encode(blocking_txn_fingerprint_id, 'hex') AS blocking_txn_fingerprint_id
+  , database_name, table_name, index_name
+  , contending_pretty_key
+FROM crdb_internal.transaction_contention_events
+WHERE contention_type = 'SERIALIZATION_CONFLICT'
+  AND collection_ts >= now() - INTERVAL '30 MINUTES'
+ORDER BY collection_ts DESC
+;
+```
+
+Failed and retried transaction executions are also queryable in `information_schema.crdb_transaction_execution_insights` (columns include `problems`, `causes`, `retries`, `last_retry_reason`, `last_error_code`, `contention_time`). Not every `40001` error carries conflicting transaction metadata, so application-side logging is still recommended.
 
 
 
@@ -514,7 +496,7 @@ Several remediation techniques are available to minimize the impact of isolation
 > ✅ **Avoid Read-Modify-Write pattern whenever possible**
 >
 > - Read-Modify-Write transaction design pattern is a "magnet" for isolation conflicts
-> - It may be possible to avoid reading a column value, modify and write it back by pushing the expression into an SQL update statement, so the transaction becomes [implicit](../system-overview/tech-overview-trsansaction-implicit-explicit.md), which has the best possible concurrency characteristics.
+> - It may be possible to avoid reading a column value, modify and write it back by pushing the expression into an SQL update statement, so the transaction becomes [implicit](../system-overview/transaction-implicit-explicit.md), which has the best possible concurrency characteristics.
 > - For example,  `UPDATE t SET v=v+1 WHERE k=2;` instead of increasing a counter in the application code.
 
 
@@ -530,11 +512,18 @@ Several remediation techniques are available to minimize the impact of isolation
 
 
 
+> ✅ **Consider `READ COMMITTED` isolation where the application tolerates its anomalies**
+>
+> - `READ COMMITTED` is "the strongest isolation level that does not experience serialization errors"; client-side retry handling is not necessary.
+> - It must be enabled with `sql.txn.read_committed_isolation.enabled` and requested per transaction or session. Review the [Read Committed](https://docs.cockroachlabs.com/docs/stable/read-committed) anomalies with application developers first.
+
+
+
 > ✅ **If conflicts in a multi-statement transaction are unavoidable - use pessimistic locking**
 >
-> - The client side `40001` retires can be avoided by using pessimistic locking early in a transaction. Acquiring an early lock on a read with  `SELECT … FOR UPDATE` (SFU) eliminates an opportunity for read invalidation (and a costly retry) later.
+> - The client side `40001` retries can be avoided by using pessimistic locking early in a transaction. Acquiring an early lock on a read with  `SELECT … FOR UPDATE` (SFU) eliminates an opportunity for read invalidation (and a costly retry) later.
 > - While SFU can prevent serializable conflicts by locking early, this technique can also be counterproductive if the lock has a large scope, thus creating more contention. As a rule of thumb - if using SFU, only lock the key(s) that will be subsequently updated in the same transaction. Otherwise avoid SFU, or it may create more locks than necessary.
-> - SFU is effectively a simple-to-implement trade-off of the "expensive" client side `40001` retires for more efficient waits on a lock. While this technique may lessen the impact of isolation conflicts on the workload performance, it does not eliminate the existing contention. It merely replaces the isolation conflicts with locking conflicts that are, as discussed earlier, resolved more efficiently.
+> - SFU is effectively a simple-to-implement trade-off of the "expensive" client side `40001` retries for more efficient waits on a lock. While this technique may lessen the impact of isolation conflicts on the workload performance, it does not eliminate the existing contention. It merely replaces the isolation conflicts with locking conflicts that are, as discussed earlier, resolved more efficiently.
 > - Only transaction refactoring that eliminates contention by design is a true *solution* for this contention problem.
 
 
@@ -561,7 +550,7 @@ Tuples with timestamps above the reader’s, but within the `max-offset`, are co
 >
 > Returning an empty result set at this point would be incorrect because the app knows it just wrote a row. The right thing to do is to advance the transaction's timestamp until after this row that we know is in the past. This is analogous to a "transaction push" in an isolation-related conflict resulting in a transaction retry.
 
-For information about handling transactions that had been forced to restart, review the [transaction retries](../system-overview/tech-overview-trsansaction-retires.md) section.
+For information about handling transactions that had been forced to restart, review the [transaction retries](../system-overview/transaction-retires.md) section.
 
 
 
@@ -570,9 +559,9 @@ For information about handling transactions that had been forced to restart, rev
 | Transaction 1 (read, implicit)                               | Transaction 2 (write, implicit)                              |
 | ------------------------------------------------------------ | ------------------------------------------------------------ |
 | -- execute in a loop, concurrently with Txn 2                | -- execute in a loop, concurrently with Txn 1                |
-| SELECT * FROM t WHERE k=1;                                   | UPDATE t v=111 WHERE k=1;                                    |
+| SELECT * FROM t WHERE k=1;                                   | UPDATE t SET v=111 WHERE k=1;                                    |
 | *`Implicit reads will succeed nearly 100% of the time due to automatic retries`* | *`Implicit writes will succeed nearly 100% of the time`*     |
-| *`(except an edge case when the returned result set is very large)`* | *` (except an edge case when an internal read that preceeds an UPDATE sees an uncertainty-related restart)`* |
+| *`(except an edge case when the returned result set is very large)`* | *` (except an edge case when an internal read that precedes an UPDATE sees an uncertainty-related restart)`* |
 | *`Automatic retries shown in the Retry column in DB Console' Transactions page`* |                                                              |
 
 
@@ -581,21 +570,19 @@ For information about handling transactions that had been forced to restart, rev
 
 ##### Visual Assessment
 
-Observe the [Transactions Page in DB Console](https://www.cockroachlabs.com/docs/stable/ui-transactions-page.html). Select the time interval in the header that corresponds to the period of performance issues due to potential contention events. Sort the transactions by "Retries" [count] in descending order (largest number of retires on top).  Observe the execution *count* of transactions with high retry count. If a significant percentage of executed transactions is retired, the uncertainty conflict may have a measurable negative overall impact on the workload.
+Open the [Transactions page](https://docs.cockroachlabs.com/docs/stable/ui-transactions-page) in DB Console (**SQL Activity** → **Transactions**). Select the time interval that corresponds to the period of performance issues, choose **By** → **More** → **Retries**, click **Apply**, and sort the **Retries** column in descending order (largest number of retries on top). Observe the **Execution Count** of transactions with high retry count. If a significant percentage of executed transactions is retried, the uncertainty conflict may have a measurable negative overall impact on the workload. **High Retry Count** insights on the Insights page flag individual executions.
 
-To asses *how uncertainty conflicts have been impacting the workload over time*, observe the [Transactions Restarts](https://www.cockroachlabs.com/docs/stable/ui-sql-dashboard.html#transaction-restarts) graph. Hover a pointer over the graph area. The automatic transaction restarts are reported as the "Read Within Uncertainty Interval" line. It allows correlating workload performance issues with automatic uncertainty conflicts over time.
-
-No detailed insights into uncertainty conflicts are available in system tables via SQL interface.
+To assess *how uncertainty conflicts have been impacting the workload over time*, observe the [Transaction Restarts](https://docs.cockroachlabs.com/docs/stable/ui-sql-dashboard#transaction-restarts) graph. Hover a pointer over the graph area. The automatic transaction restarts are reported as the "Read Within Uncertainty Interval" line. It allows correlating workload performance issues with automatic uncertainty conflicts over time.
 
 ##### Conflict Insights via System Tables
 
-*Uncertainty conflicts are currently not captured and therefore not reported via system tables in any `crdb_internal` (only locking conflicts are currently captured and reported via system tables). This is known limitation and CRL is working on resolving this observability gap.*
+Uncertainty conflicts are not recorded in `crdb_internal.transaction_contention_events`. The `last_retry_reason` and `retries` columns of `information_schema.crdb_transaction_execution_insights` and `information_schema.crdb_statement_execution_insights` show the retry reason for flagged executions.
 
 
 
 ### 5.3 Remediation of Uncertainty Conflicts
 
-By design, CockroachDB handles an inevitable clock skew by restarting reads when an uncertainty interval conflict occurs. Uncertainty conflicts *can not* be avoided, but they only add a negligible performance overheads when handled efficiently in the same transaction as an automatic retry on the server.
+By design, CockroachDB handles an inevitable clock skew by restarting reads when an uncertainty interval conflict occurs. Uncertainty conflicts *can not* be avoided, but they only add a negligible performance overhead when handled efficiently in the same transaction as an automatic retry on the server.
 
 In rare circumstances, when an automatic server side retry is not possible and results in a `40001` client side retry, or when server side retries are numerous, operators need to take actions to reduce a negative influence of uncertainty conflicts on cluster performance. Although these conflicts are unavoidable, their probability can be reduced and the overhead of handling them can be minimized to negligible levels.
 
@@ -605,13 +592,13 @@ In rare circumstances, when an automatic server side retry is not possible and r
 > ✅ **Reduce a probability of uncertainty conflicts**
 >
 > - The most effective approach to reducing a probability of uncertainty conflicts is tightening the NTP clocks synchronization that lowers the true clock offsets. This will have a positive impact for all transactions, short- and long- running.
-> - After tightening the clock synchronization and determining the true clock offsets, operators can further reduce the probability of uncertainty conflicts by reducing the cluster's configurable uncertainty window with [--max-offset](https://www.cockroachlabs.com/docs/v21.2/cockroach-start.html#flags)  setting. Most operating environments rely on robust networking and NTP sources & configuration and the `--max-offset` setting can be safely reduced from the current default 500ms to 250ms or below.
+> - After tightening the clock synchronization and determining the true clock offsets, operators can further reduce the probability of uncertainty conflicts by reducing the cluster's configurable uncertainty window with [--max-offset](https://docs.cockroachlabs.com/docs/stable/cockroach-start#flags)  setting. Most operating environments rely on robust networking and NTP sources & configuration and the `--max-offset` setting can be safely reduced from the current default 500ms to 250ms or below.
 > - Reducing the `--max-offset` does not guarantee a measurable improvement. With a smaller uncertainty window, the probability of uncertainty conflicts is lower. If uncertainty retries are observed with a 500 ms  `max-offset`, it's reasonable to expect fewer retries with a 250 ms  `--max-offset`. A major factor here is the relationship between the `--max-offset` and the elapsed time of successful transactions. Reducing the `--max-offset` to 250ms helps to reduce uncertainty restarts for transactions that run for more than 250ms.
 
 
 
 
-> ✅ **Use [implicit](../system-overview/tech-overview-trsansaction-implicit-explicit.md) transactions wherever possible**
+> ✅ **Use [implicit](../system-overview/transaction-implicit-explicit.md) transactions wherever possible**
 >
 > - In case of a conflict, implicit transactions are retried automatically on the gateway (the node that originated the transaction)
 > - Eliminate unnecessary additional client<->gateway network round trips
@@ -712,15 +699,19 @@ Long running transactions may experience `40001` errors due to the [closed times
 
 **Q:** *CRDB workload contention vernacular distinguishes the 3 types of conflicts - locking, isolation, and uncertainty. Uncertainty conflicts are intuitively different from other conflict types. Is it even a "conflict"?  In theory, uncertainty interval related restarts can occur even if a user only ever runs one transaction at a time.*
 
-**A:**  A "conflict" is an attribute of incompatibility. It's broader than just a locking conflict, for example. Referring to uncertainty related restarts as "conflicts" is a useful since they only arise when there are near-concurrent reads and writes on the same keys. Since a reader would not be forced to restart if there were no adjacent writes, these reads and writes are not compatible under the circumstances, and therefore are conflicted. This conflict is a direct consequence of a contention on a key (which is a "conflict"), but since not directly related to locking, it's useful to view them as a different type of "conflict".
+**A:**  A "conflict" is an attribute of incompatibility. It's broader than just a locking conflict, for example. Referring to uncertainty related restarts as "conflicts" is useful since they only arise when there are near-concurrent reads and writes on the same keys. Since a reader would not be forced to restart if there were no adjacent writes, these reads and writes are not compatible under the circumstances, and therefore are conflicted. This conflict is a direct consequence of a contention on a key (which is a "conflict"), but since not directly related to locking, it's useful to view them as a different type of "conflict".
 Also note that the consequence of this type of incompatibility is essentially the same as in the case of an isolation conflict. A transaction in this type of conflict is forced to restart and may return the same error `40001`. If isolation related incompatibility is a "conflict" that results in a `40001` error, it would be confusing to users if the uncertainty related incompatibility is not referred to as a "conflict".
 
 
 
 ## Resources
 
-- [CockroachDB Transaction Layer](https://www.cockroachlabs.com/docs/stable/architecture/transaction-layer.html)
-- [Troubleshooting Overview](https://www.cockroachlabs.com/docs/stable/troubleshooting-overview.html)
-- [Troubleshoot Statement Behavior](https://www.cockroachlabs.com/docs/stable/query-behavior-troubleshooting.html)
+- [CockroachDB Transaction Layer](https://docs.cockroachlabs.com/docs/stable/architecture/transaction-layer)
+- [Monitor and Analyze Transaction Contention](https://docs.cockroachlabs.com/docs/stable/monitor-and-analyze-transaction-contention)
+- [Troubleshoot Lock Contention](https://docs.cockroachlabs.com/docs/stable/troubleshoot-lock-contention)
+- [Insights Page](https://docs.cockroachlabs.com/docs/stable/ui-insights-page)
+- [Read Committed Transactions](https://docs.cockroachlabs.com/docs/stable/read-committed)
+- [Troubleshooting Overview](https://docs.cockroachlabs.com/docs/stable/troubleshooting-overview)
+- [Troubleshoot SQL Statements](https://docs.cockroachlabs.com/docs/stable/query-behavior-troubleshooting)
 - [Blog: Spring Annotations for CockroachDB](https://blog.cloudneutral.se/spring-annotations-for-cockroachdb)
 

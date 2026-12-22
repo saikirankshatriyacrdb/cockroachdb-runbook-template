@@ -13,5 +13,5 @@
 
 ### Node restart
 
-Restarting a node requires that you first stop the node from the previous step and then start the node again following the instructions from 3.2.1.
+Restarting a node requires that you first [stop the node](./node-stop.md) and then start the node again following the [node start](#node-start) instructions above.
 

@@ -7,6 +7,8 @@ This procedure is invoked when a CockroachDB cluster deployed in a single region
 
 This procedure is commonly executed in a final phase of a legacy database migration into CockroachDB using MOLT tools. MOLT currently does not support a multi-region CockroachDB database as a direct target.
 
+> **TODO (verify):** confirm the MOLT multi-region target limitation against current MOLT docs.
+
 
 
 ### Procedure Steps

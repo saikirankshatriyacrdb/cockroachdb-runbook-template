@@ -1,10 +1,12 @@
 # Procedure:  Add Node(s)
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
 ### About this Procedure
 
 This procedure is used as a step of larger regular maintenance procedures or as an emergency procedure to resolve an operational issue.
 
-Examples of regular on-line maintenance procedures relying on adding nodes are CockroachDB *cluster expansion/capacity increase, [*cluster topology change*](./cluster-region-migrate.md), rolling repaving of cluster VMs for security reasons, replacement or *hardware change* in the CockroachDB node's underlying VM or bare metal server.
+Examples of regular on-line maintenance procedures relying on adding nodes are CockroachDB *cluster expansion/capacity increase*, [*cluster topology change*](./cluster-region-migrate.md), rolling repaving of cluster VMs for security reasons, replacement or *hardware change* in the CockroachDB node's underlying VM or bare metal server.
 
 This procedure may be used for emergency repairs, for example to swap a cluster node that suffered an underlying *hardware failure*. 
 
@@ -36,9 +38,11 @@ An overloaded cluster is a reality that an operator has to be prepared to act on
 
 Adding all nodes at once to an overloaded cluster is still believed to be a better strategy for a more vigorous offloading of the thrashing nodes. Because throwing more processors in and making them "work" sooner seems more effective in helping an overloaded cluster (particularly in combination with setting a faster rebalancing rate) than a "careful" but slow expansion dragging over an extended period of time.
 
-An assumption that adding a node at a time reduces the extra load on existing nodes may also not hold water. The existing nodes are expected to only send rebalancing snapshots and not receive any. So the rebalancing overhead would be from sending the snapshots, which is much lighter than the resource overhead from receiving and applying the snapshots. As of v23.1 (current) or earlier, a node can only be sending one snapshot at a time. So the added CPU overhead to send rebalancing snapshots may not be materially larger vs. adding all nodes at once.
+An assumption that adding a node at a time reduces the extra load on existing nodes may also not hold water. The existing nodes are expected to only send rebalancing snapshots and not receive any. So the rebalancing overhead would be from sending the snapshots, which is much lighter than the resource overhead from receiving and applying the snapshots. As of v23.1, a node could only be sending one snapshot at a time.
 
-Fwiw, the current operating practice of the Cockroach Cloud service is to add all nodes at once (all nodes are added minutes apart) regardless of the number of nodes in the cluster and the number of nodes being added.
+> **TODO (verify):** confirm the per-node snapshot send concurrency in v26.4. So the added CPU overhead to send rebalancing snapshots may not be materially larger vs. adding all nodes at once.
+
+Fwiw, the operating practice of the CockroachDB Cloud service ([offerings](../offerings.md)) is to add all nodes at once (all nodes are added minutes apart) regardless of the number of nodes in the cluster and the number of nodes being added.
 
 
 
@@ -56,7 +60,7 @@ Fwiw, the current operating practice of the Cockroach Cloud service is to add al
 
    
 
-4. Add the added node(s) to the *load balancers*' configuration.
+4. Add the new node(s) to the *load balancers*' configuration.
 
    
 

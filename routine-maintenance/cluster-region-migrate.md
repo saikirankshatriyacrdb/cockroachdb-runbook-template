@@ -1,6 +1,8 @@
 
 # Procedure:  Cluster Region Migration
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
 ### About this Procedure
 
 This procedure is invoked when all or some nodes in one of the CockroachDB cluster's regions are relocated to another region. For example, moving all nodes from `US East` to `Europe (Ireland)`. The procedure is online, with no service interruptions, and designed to minimize a performance impact on user workload.
@@ -24,7 +26,7 @@ The steps in this procedure can be edited to implement similar/related procedure
 
    
 
-4. Wait for the rebalancing to complete and the cluster to settle into a steady state. Confirm nodes are available to take over the range replicas from the noes in the Old Region. 
+4. Wait for the rebalancing to complete and the cluster to settle into a steady state. Confirm nodes are available to take over the range replicas from the nodes in the Old Region. 
 
    
 
@@ -39,7 +41,7 @@ The steps in this procedure can be edited to implement similar/related procedure
 
 ### Migration of a Region in a Multi-Region Cluster
 
-Additional considerations apply when migrating a Region in a cluster that is using [multi-region capabilities](https://www.cockroachlabs.com/docs/v21.2/multiregion-overview.html). The data in a multi-region cluster is partitioned on a [specially maintained column](https://www.cockroachlabs.com/docs/v21.2/set-locality#crdb_region) that stores the row's home region name.
+Additional considerations apply when migrating a Region in a cluster that is using [multi-region capabilities](https://www.cockroachlabs.com/docs/stable/multiregion-overview). The data in a multi-region cluster is partitioned on a [specially maintained column](https://www.cockroachlabs.com/docs/stable/alter-table#crdb_region) that stores the row's home region name.
 
 A region can be migrated with or without region name change. If the region name can be preserved, a migration procedure would be simpler and measurably faster. However it could be confusing to database users if the region name refers to region's location and that location is changing. 
 

@@ -9,7 +9,7 @@ This **one-time** procedure will prepare an S3 storage bucket that will hold all
 ## Considerations and Caveats
 
 - **Buckets are tied to a particular AWS region.**
-  - Best practice is to pick a region that is physically closest to your site geography to help reduce public network latencty.
+  - Best practice is to pick a region that is physically closest to your site geography to help reduce public network latency.
   - For in-cloud CockroachDB deployments, use an AWS region that matches (or is closest-to) the region of your workloads for optimal network performance.
 - **Keys and encryption**
   - Based on your corporate security policies and compliance, you can choose default security keys offered by AWS, or you can specify keys that are managed by your organization. Work with your CISO or security team to apply security keys if required.

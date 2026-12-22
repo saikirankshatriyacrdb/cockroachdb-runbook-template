@@ -26,23 +26,30 @@ In practice, CockroachDB operators will strive to automate most of the checks an
 
 **Platform**  is a set of compatible hardware, virtualized or containerized hardware, as well as related structures, on which CockroachDB can be run. Platform examples are bare metal x86\_64, AWS EC2, Google Cloud Platform, Microsoft Azure, VMware vSphere, Docker, Kubernetes.
 
+**Deployment model**  is how CockroachDB is consumed: self-hosted, CockroachDB Cloud (Basic / Standard / Advanced plans, or Cockroach Continuum Standard / Mission Critical editions), or Bring Your Own Cloud (BYOC). Each runbook states which models it applies to. See [Offerings and Release Model](offerings.md).
+
 
 
 ---
 
 ## Contents
 
+> Reviewed for CockroachDB v26.4 (December 2026). Start with **[Offerings and Release Model](offerings.md)** to record your deployment model, version and license.
+
+1. **[Offerings and Release Model](offerings.md)** (deployment models, Cloud plans and editions, licensing, supported versions)
 1. **[The Most Common Problems experienced by CockroachDB users](most-common-problems/README.md)**
 1. **[System Overview](system-overview)**
-    * [Operational Readiness, Day 1](system-overview/day-1-2.md)
+    * [Operational Readiness, Day 1 / Day 2](system-overview/day-1-2.md)
     * [Clock Management](system-overview/clock-management.md)
-    * [Connection Management (Pooling, Balancing, Failover/Failback](system-overview/connection-management.md))
+    * [Connection Management (Pooling, Balancing, Failover/Failback)](system-overview/connection-management.md)
     * [Data Availability](system-overview/data-availability.md)
     * [Server Hardware Selection](system-overview/hw-selection.md)
     * [Custom DBA Role](system-overview/role-dba.md)
+    * [App Role Setup](system-overview/role-app.md)
+    * [Checking and Reporting Authorizations](system-overview/role-privileges.md)
     * [Transactions: Implicit vs. Explicit](system-overview/transaction-implicit-explicit.md)
     * [Transaction Retries](system-overview/transaction-retires.md)
-1. **[Routine Maintenance Procedures](routine-maintenance)**
+1. **[Routine Maintenance Procedures](routine-maintenance)** (self-hosted)
     * [Maintenance Procedure Pre-Check](routine-maintenance/maintenance-pre-check.md)
     * [Start Node](routine-maintenance/node-start.md)
     * [Stop (Shutdown) Node](routine-maintenance/node-stop.md)
@@ -53,29 +60,39 @@ In practice, CockroachDB operators will strive to automate most of the checks an
     * [Change --max-offset](routine-maintenance/change-max-offset.md)
     * [Change Rebalance Rate](routine-maintenance/change-rebalance-rate.md)
     * [Migrate Cluster Region](routine-maintenance/cluster-region-migrate.md)
+    * [Single-Region to Multi-Region Transition](routine-maintenance/cluster-sr2mr-transition.md)
     * [Backup / Restore](routine-maintenance/backup-restore/README.md)
     * [CockroachDB Version Upgrade](routine-maintenance/release-upgrade.md)
-1. **[Monitoring and Alerting](monitoring-alerts)**
+    * [License Management](routine-maintenance/license-management.md)
+1. **[CockroachDB Cloud Procedures](cockroach-cloud)**
+    * [Cluster Sizing](cockroach-cloud/cloud-cluster-sizing.md)
+    * [Add Nodes / Increase Capacity](cockroach-cloud/cloud-add-nodes.md)
+    * [Remove Nodes / Decrease Capacity](cockroach-cloud/cloud-remove-nodes.md)
+    * [Backup / Restore](cockroach-cloud/cloud-backup-restore.md)
+    * [Version Upgrade](cockroach-cloud/cloud-version-upgrade.md)
+    * [Migrate Cluster Region](cockroach-cloud/cloud-migrate-cluster-region.md)
+1. **[Monitoring and Alerting](monitoring-alerts/README.md)**
     * Monitoring tools
-        * [Custom Dashboard (100 Essential Metrics to Monitor in Grafana, Datadog)](monitoring-alerts/monitoring-dashboard-custom.md)
+        * [Custom Dashboard (Essential Metrics for Grafana, Datadog)](monitoring-alerts/monitoring-dashboard-custom.md)
+        * [Observability Integrations (Prometheus, OpenTelemetry, Datadog, Dynatrace, Cloud export)](monitoring-alerts/observability-integrations.md)
         * [System tables](monitoring-alerts/monitoring-sys-tables.md)
         * [System Activity Report (SAR)](monitoring-alerts/sar.md)
-    * [Monitoring Alerts (README)](monitoring-alerts/README.md)
+    * Alerts
         * [Node CPU](monitoring-alerts/alert-node-cpu.md)
         * [Node Memory](monitoring-alerts/alert-node-memory.md)
         * [Node Storage](monitoring-alerts/alert-node-storage.md)
         * [Node Storage Health (LSM)](monitoring-alerts/alert-lsm-health.md)
-        * [Node Health (Liveness)](monitoring-alerts/alert-node-health.md)
+        * [Node Health (Liveness / Leader Leases)](monitoring-alerts/alert-node-health.md)
         * [Intent Buildup](monitoring-alerts/alert-intent-buildup.md)
         * [Changefeeds](monitoring-alerts/alert-cdc.md)
         * [Version Mismatch](monitoring-alerts/alert-version-mismatch.md)
-        * [Expirations](monitoring-alerts/alert-expirations.md)
-1. **[Diagnostic and Support](diagnostic-support)**
+        * [Expirations (License, Telemetry, Certificates)](monitoring-alerts/alert-expirations.md)
+1. **[Diagnostic and Support](diagnostic-support/README.md)** (debug zip, support tickets)
     * [Troubleshooting SQL Workload Contention](diagnostic-support/troubleshooting-sql-contention.md)
-    * [Troubleshooting Hardware Resource Contention](diagnostic-support/troubleshooting-hardware-contention.md)
-1. **[Emergency Procedures / Operation Continuity](emergency-procedures/_under-construction_.md)**
+    * [Troubleshooting Gray Network Failures](diagnostic-support/troubleshooting-gray-network-incidents.md)
+1. **[Emergency Procedures / Operation Continuity](emergency-procedures/README.md)**
+    * [Disaster Recovery with Physical Cluster Replication](emergency-procedures/disaster-recovery-pcr.md)
     * [Node Replace](emergency-procedures/node-replace.md)
     * [Node Wipe](emergency-procedures/node-wipe.md)
     * [Node LSM Compaction](emergency-procedures/lsm-compact.md)
     * [CockroachDB server/VM replacement](emergency-procedures/server-vm-replacement.md)
-

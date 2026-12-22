@@ -1,5 +1,9 @@
 # Role: DBA Role Setup and Authorization
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Applicability:** Self-hosted and CockroachDB Cloud. In Cloud, SQL users and roles can also be managed from the Cloud Console; the SQL statements below work in both.
+
 ### Overview
 
 Organizations may set forth IT security practices that don't allow unrestricted administrative access to databases using an [*admin* role](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#admin-role). In that case, routine Database Administration (DBA) functions need to be delegated to a custom designed [*public* role](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#public-role), with system- or object- level privileges granted to authorize DBA actions.
@@ -14,14 +18,15 @@ Instructions in this article are executed by a cluster **admin role** (root).
 
 ### Minimally Required CockroachDB Release
 
-> ✅ The guidance in this article applies to **CockroachDB release 23.1 or later**. It has been tested with v23.1.17.
+> ✅ The guidance in this article applies to **CockroachDB release 23.1 or later**. It has been tested with v23.1.17. All system privileges used below are listed in the [v26.4 authorization reference](https://docs.cockroachlabs.com/docs/stable/security-reference/authorization#supported-privileges).
 >
-> The [privilege-](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#privileges) based authentication model was introduced in CockroachDB v22.2 and has been continually improving. The granularity and completeness of the system of privileges emancipated to a production deployment grade authorization model in v23.1. 
+> **TODO (verify):** Re-test the scripts in this article end-to-end on v26.4.
+>
+> The [privilege-](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#privileges) based authorization model was introduced in CockroachDB v22.2 and has been continually improving. The granularity and completeness of the system of privileges matured to a production deployment grade authorization model in v23.1. 
 
 
 
-> ✅ There are no plans to back port privileges introduced in v23.1 to v22.2.
->v23.1 privileges not available in v22.2 are marked in the instructions below, for operator's awareness.
+> ✅ v23.1 privileges not available in v22.2 are marked `NOT IN 22.2` in the instructions below, for operator's awareness. v22.2 is no longer supported; upgrade to a supported release.
 
 
 
@@ -122,7 +127,7 @@ GRANT SYSTEM  VIEWCLUSTERSETTING        TO dba; -- e.g. SHOW CLUSTER SETTINGS
 GRANT SYSTEM  MODIFYCLUSTERSETTING      TO dba; -- e.g. SET CLUSTER SETTING ...
 ```
 
-Note: A more restrictive is available in place of `MODIFYCLUSTERSETTING` (limited to settings prefixed with sql.*):
+Note: A more restrictive privilege is available in place of `MODIFYCLUSTERSETTING` (limited to settings prefixed with sql.*):
 
 ```sql
 GRANT SYSTEM  MODIFYSQLCLUSTERSETTING   TO dba; -- e.g. SET CLUSTER SETTING sql...              NOT IN 22.2
@@ -142,7 +147,7 @@ GRANT SYSTEM  CREATEDB                  TO dba; -- e.g. CREATE DATABASE ...;
 
 ```sql
 GRANT SYSTEM  CREATEROLE                TO dba; -- auth to manage role (user) lifecycle         NOT IN 22.2
-GRANT SYSTEM  CREATELOGIN               TO dba; -- auth to manage usr's pwd policies and login  NOT in 22.2
+GRANT SYSTEM  CREATELOGIN               TO dba; -- auth to manage usr's pwd policies and login  NOT IN 22.2
 ```
 
 Note:  For completeness, the authorized user management actions by DBA may need to include an ability to [temporarily] disable user SQL access. For example, to execute "close database gates", or while making disruptive schema changes in a development environment in controlled/graceful manner.
@@ -209,7 +214,7 @@ SHOW GRANTS FOR public;
 
 Note that the inherited privileges are not shown with the ` SHOW GRANTS ... `  command for any "regular" (non-admin) role.
 
-A specific concern may be with the `CONNECT` privilege inherited by every role, as can be confirmed with  `SELECT * FROM [SHOW GRANTS FOR public] WHERE privilege_type = 'CONNECT'`.  While the `CONNECT` privilege does not control SQL connections to a database, it [grants the ability to view database's metadata](https://www.cockroachlabs.com/docs/v23.2/security-reference/authorization#supported-privileges) and applies to all databases in the cluster.
+A specific concern may be with the `CONNECT` privilege inherited by every role, as can be confirmed with  `SELECT * FROM [SHOW GRANTS FOR public] WHERE privilege_type = 'CONNECT'`.  While the `CONNECT` privilege does not control SQL connections to a database, it [grants the ability to view database's metadata](https://docs.cockroachlabs.com/docs/stable/security-reference/authorization#supported-privileges) and applies to all databases in the cluster. Note that `CONNECT` is also required to back up a database.
 
 An operator may elect to revoke the built-in `CONNECT` privilege from `public` in all databases, including built-in (`postgres`, `defaultdb`) and all databases created by DBAs. See a complete example at the bottom of this section.
 
@@ -217,7 +222,7 @@ An operator may elect to revoke the built-in `CONNECT` privilege from `public` i
 
 Also following a PostgreSQL model, all CockroachDB databases have a default schema called `public`, accommodated by the default search path.
 
-The `public` schema is open to all roles (users) for DDL and DML statements. All cluster users, can create tables, read and write records in the `public` schema without any explicitly granted privileges in that database.  
+The `public` schema is open to all roles (users) for DDL and DML statements. All cluster users can create tables, read and write records in the `public` schema without any explicitly granted privileges in that database.  
 
 An operator may elect to revoke all privileges on `public` schema from `public` role, in all existing databases, including built-in (`postgres`, `defaultdb`) and all databases subsequently created by DBAs.
 

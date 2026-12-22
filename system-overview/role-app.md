@@ -1,5 +1,9 @@
 # Role: App Role Setup and Authorization
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Applicability:** Self-hosted and CockroachDB Cloud.
+
 ### Overview
 
 Organizations may set forth IT security practices that don't allow unrestricted administrative access to databases using an [*admin* role](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#admin-role). In that case, routine Database Administration (DBA) functions need to be delegated to a custom designed [*public* role](https://www.cockroachlabs.com/docs/stable/security-reference/authorization#public-role), with system- or object- level privileges granted to authorize DBA actions.
@@ -53,9 +57,9 @@ The new application roles do not have access to business data in the cluster unt
 
 The highlights of the authorization model implemented in this example:
 
-- A new database ODS is create by a staff DBA user, then the ownership is permanently transferred to the "group" DBA role for consistency and to avoid dependency on individual DBA users whose role may change.
+- A new database ODS is created by a staff DBA user, then the ownership is permanently transferred to the "group" DBA role for consistency and to avoid dependency on individual DBA users whose role may change.
 - The `public` schema is "disabled".
-- The non-DBA users receive database-wide (across all schemas in `ods`) privileges  via DEFAULT PRVILEGES mechanism, which is the simplest (i.e. not prone to inadvertent errors) and easiest to maintain. A DBA role has sufficient privileges to further tighten this example model with schema- or even table- scoped grants, if required. 
+- The non-DBA users receive database-wide (across all schemas in `ods`) privileges  via DEFAULT PRIVILEGES mechanism, which is the simplest (i.e. not prone to inadvertent errors) and easiest to maintain. A DBA role has sufficient privileges to further tighten this example model with schema- or even table- scoped grants, if required. 
 - The "read-write" application role is authorized to:
   - List all schemas and objects in database `ods`
   - View metadata/system info from tables in schemas  `ods.information_schema` , `ods.pg_catalog`, `ods.pg_extension`, and `ods.crdb_internal`.
@@ -79,11 +83,10 @@ The script:
 
 -- Create a new operational data store and make DBA its owner, implicitly - with ALL PRIVILEGES
 
--- A database owner will be unable to
+-- On versions before v23.2.7 / v24.1.2, a non-admin database creator is unable to
 -- DROP   DATABASE IF EXISTS     ods  CASCADE;
--- The DROP statement requires admin (root) role
--- as a temporary workaround until this defect is resolved:
--- https://github.com/cockroachdb/cockroach/issues/121808
+-- and the DROP statement requires admin (root) role.
+-- Fixed (issue closed June 2024): https://github.com/cockroachdb/cockroach/issues/121808
 
 CREATE DATABASE IF NOT EXISTS ods;
 ALTER DATABASE ods OWNER TO dba;    -- make the non-interactive DBA group (role) the owner! 
@@ -115,9 +118,8 @@ ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO app_rw_oltp;
 
 -- Tighten up data access from permissive Public role group and Public schemas
 REVOKE CONNECT ON DATABASE ods FROM public;
--- The statement below requires admin (root) role
--- as a temporary workaround until this defect is resolved
--- (https://github.com/cockroachdb/cockroach/issues/121808)
+-- On versions before v23.2.7 / v24.1.2 the statement below requires admin (root) role
+-- (https://github.com/cockroachdb/cockroach/issues/121808, fixed)
 REVOKE ALL ON SCHEMA ods.public FROM public;
 ```
 
@@ -147,10 +149,11 @@ CREATE SCHEMA IF NOT EXISTS ods.reporting AUTHORIZATION dba;
 ALTER SCHEMA ods.reporting OWNER TO dba;  -- make the non-interactive DBA group (role) the owner!
 
 -- Set the search path to schema 'reporting'.
--- Note: Non-admin can't set search path per database. This would've been helpful but requires admin:
+-- Note: Before v25.4, a non-admin database owner can't set search path per database:
 -- ALTER DATABASE  ods SET search_path = reporting;
--- (https://github.com/cockroachdb/cockroach/issues/123287)
--- To work around (takes effect on new connections):
+-- (https://github.com/cockroachdb/cockroach/issues/123287, fixed in v25.4.0)
+-- On v25.4 and later the database owner can run the statement above instead.
+-- Alternative for any version (takes effect on new connections):
 ALTER USER  app_ro_report    IN DATABASE ods SET SEARCH_PATH TO reporting;
 ALTER USER  app_rw_oltp      IN DATABASE ods SET SEARCH_PATH TO reporting;
 ALTER USER  dba_staff_mickey IN DATABASE ods SET SEARCH_PATH TO reporting;

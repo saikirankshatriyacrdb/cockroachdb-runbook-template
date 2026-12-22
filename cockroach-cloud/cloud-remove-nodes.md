@@ -1,5 +1,19 @@
 # CockroachDB Cloud — Remove (Decommission) Node(s) / Scale In
 
+> Reviewed for CockroachDB v26.4 (December 2026).
+
+> **Plan applicability**
+>
+> | Plan | How capacity is reduced |
+> |---|---|
+> | **CockroachDB Advanced** (incl. BYOC) | Reduce nodes per region, reduce compute per node, or remove a region. This runbook applies in full. Storage per node cannot be decreased. |
+> | **CockroachDB Standard** | No node management. Decrease the cluster-wide **provisioned vCPU** capacity (minimum 2 vCPU). Decreases are limited to **three times within a 7-day period**. If usage exceeds provisioned capacity, the cluster is throttled (higher latency), and utilization alerts fire at 70% and 90%. |
+> | **CockroachDB Basic** | Not applicable (usage-based). |
+>
+> Existing CockroachDB Cloud organizations use the Basic / Standard / Advanced plans. New organizations use **Cockroach Continuum Cloud** (*Standard* and *Mission Critical* editions; the Continuum "Standard" edition is not the "CockroachDB Standard" plan).
+>
+> **TODO (verify):** Confirm the equivalent scale-in steps for Continuum editions on [docs.cockroachlabs.com/docs/continuum/](https://docs.cockroachlabs.com/docs/continuum/cluster-management).
+
 
 ### Overview
 
@@ -48,12 +62,12 @@ This runbook covers the procedure for removing nodes from an existing CockroachD
 ## Pre-Procedure Health Check
 
 **Cloud Console checks:**
-- All new nodes show `LIVE` status in Cluster Overview
-- No under replicated ranges
-- Replica distribution is visible and balanced across nodes (Cloud Console → Metrics → Replication)
-- CPU utilization on existing nodes is trending down as rebalancing completes
-- SQL p99 latency has returned to baseline
-- No new alerts have fired
+- All nodes show as live on the cluster **Overview** page
+- No under-replicated ranges (`ranges.underreplicated` = 0)
+- Replica and lease counts are balanced across nodes (`range_count`, `lease_count` in `information_schema.crdb_nodes`)
+- CPU utilization is low enough that the remaining nodes can absorb the load
+- SQL p99 latency is at baseline
+- No active alerts
 
 Do not proceed if:
 - Any node is not live
@@ -86,17 +100,20 @@ Example: 10 TB cluster, 5 nodes → 3 nodes, 2 TB each:
 
 ### Option A: Cloud Console (Recommended)
 
-1. Navigate to the cloud console and select your cluster.
-2. Click **Actions → Edit cluster**.
-3. Select the target region.
-4. Decrease the **Number of nodes** field to the desired count.
-5. Review the updated cost estimate and the impact summary.
-6. Click **Update cluster**.
+1. Navigate to the Cloud Console and select your cluster from the **Clusters** page.
+2. Open the three-dots **Actions** menu and choose **Edit cluster** (or **Settings** → **Edit** next to **Regions** on the **Overview** page).
+3. On the **Regions** page, choose the lower node count for the region from the **Nodes** dropdown. To remove a whole region, click the **X** next to it.
+4. Review the updated cost estimate in the sidebar.
+5. Click **Next: Capacity**, then **Update cluster**.
 7. Cockroach Labs will automatically:
    - Drain the selected node(s) (transfer leases, close connections)
    - Initiate decommission (migrate all replicas off the node)
    - Remove the node once decommission is complete
-8. Monitor in **Cluster Overview** — nodes will appear as `DECOMMISSIONING` then disappear when complete.
+8. Monitor on the cluster **Overview** page until the removed nodes no longer appear. Nodes are decommissioned one at a time, starting with the highest ordinal.
+
+Region removal limits (Advanced): two-region clusters are not allowed (removing one region from a three-region cluster leaves a single-region cluster), and a region cannot be removed while zone configurations pin replicas to it.
+
+**Standard:** open **Edit cluster** → **Next: Capacity**, lower the provisioned vCPU capacity, and click **Update cluster**.
 
 ### Option B: Cloud API
 
@@ -112,14 +129,24 @@ curl -X PATCH \
   -H "Authorization: Bearer ${CRDB_API_KEY}" \
   -H "Content-Type: application/json" \
   -d '{
-    "regions": [
-      {
-        "name": "us-east-1",
-        "node_count": 3
-      }
-    ]
+    "dedicated": {
+      "region_nodes": { "us-east-1": 3 }
+    }
+  }'
+
+# Decrease provisioned vCPU capacity (Standard; max 3 decreases per 7 days; the API object is still named "serverless")
+curl -X PATCH \
+  "https://cockroachlabs.cloud/api/v1/clusters/${CLUSTER_ID}" \
+  -H "Authorization: Bearer ${CRDB_API_KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "serverless": {
+      "usage_limits": { "provisioned_virtual_cpus": "4" }
+    }
   }'
 ```
+
+**Terraform:** lower `node_count` in the `regions` block of the `cockroach_cluster` resource and run `terraform plan` / `terraform apply`. The `ccloud` CLI has no command to change node count.
 
 
 
@@ -132,6 +159,8 @@ curl -X PATCH \
 | 1 TB – 5 TB | 1–4 hours |
 | > 5 TB | 4+ hours; coordinate with Cockroach Labs Support |
 
+> **TODO (verify):** The durations above are planning estimates from the original template, not documented values.
+
 
  ⚠️ Do not interrupt decommissioning once started. Interruption can leave ranges underreplicated and require manual recovery.
 
@@ -143,8 +172,8 @@ curl -X PATCH \
 
 
 **Cloud Console checks:**
-- Removed nodes no longer appear in Cluster Overview
-- All remaining nodes show `LIVE`
+- Removed nodes no longer appear on the cluster **Overview** page
+- All remaining nodes show as live
 - Storage utilization per node is within acceptable range
 - SQL latency has returned to baseline after rebalancing
 - Managed backup ran successfully on the new topology
@@ -166,7 +195,7 @@ If decommissioning must be reversed before it completes:
 
 | Symptom | Likely Cause | Action |
 |---|---|---|
-| Decommission stalled >2× expected duration | Hotspot range preventing replica movement | Check `crdb_internal.ranges` for stuck ranges; contact support |
+| Decommission stalled >2× expected duration | Hotspot range or insufficient capacity preventing replica movement | Check the Replication metrics and storage headroom; contact support |
 | Underreplicated ranges after decommission | Node removed before replica migration complete | Do not remove additional nodes; contact support |
 | Storage utilization spikes on remaining nodes | Replicas consolidating faster than expected | Monitor; should stabilize post-rebalancing |
 | SQL latency spike during decommission | Lease holder transfers | Expected; monitor and wait for stabilization |
@@ -175,7 +204,8 @@ If decommissioning must be reversed before it completes:
 
 ## Related Resources
 
-- [Manage Your Advanced Cluster](https://www.cockroachlabs.com/docs/cockroachcloud/advanced-cluster-management)
-- [Node Shutdown — Self-hosted Reference](https://www.cockroachlabs.com/docs/stable/node-shutdown)
-- [CockroachDB Cloud API Reference](https://www.cockroachlabs.com/docs/api/cloud/v1)
+- [Manage Your Advanced Cluster](https://docs.cockroachlabs.com/docs/cockroachcloud/advanced-cluster-management)
+- [Manage a CockroachDB Standard Cluster](https://docs.cockroachlabs.com/docs/cockroachcloud/cluster-management)
+- [Node Shutdown — Self-hosted Reference](https://docs.cockroachlabs.com/docs/stable/node-shutdown)
+- [Use the CockroachDB Cloud API](https://docs.cockroachlabs.com/docs/cockroachcloud/cloud-api)
 - [Add Nodes Runbook](./cloud-add-nodes.md)
